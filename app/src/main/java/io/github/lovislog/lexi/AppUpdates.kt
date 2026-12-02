@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CancellationException
@@ -66,7 +67,7 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
     private val client by lazy {
         OkHttpClient.Builder()
             .followSslRedirects(false)
-            .callTimeout(3, TimeUnit.MINUTES)
+            .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }
     private val status = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
@@ -84,7 +85,9 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
                     val request = Request.Builder().url(RELEASES_API)
                         .header("Accept", "application/vnd.github+json")
                         .build()
-                    client.newCall(request).execute().use { response ->
+                    val call = client.newCall(request)
+                    call.timeout().timeout(20, TimeUnit.SECONDS)
+                    call.execute().use { response ->
                         val body = response.body
                         if (!response.isSuccessful || body == null) throw IOException("Cannot read releases")
                         latestPreviewUpdate(body.string(), currentVersion)
@@ -115,7 +118,8 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
                 AppUpdateState.Ready(offer.release, apk)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                Log.w("AppUpdates", "Could not download or verify the APK", failure)
                 offer.copy(downloadFailed = true)
             }
         }
