@@ -4,9 +4,15 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 ## 下载与安装
 
-当前版本为 **v0.2.0-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库和复习进度。
+当前版本为 **v0.2.1-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库和复习进度。
 
-[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.0-preview/Lexi-v0.2.0-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.0-preview)
+[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.1-preview/Lexi-v0.2.1-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.1-preview)
+
+### 应用内更新
+
+安装带有更新功能的预览版后，打开 **设置 → 应用更新 → 检查更新**。发现新版时，可以查看发布说明，选择下载或稍后再说。下载完成后点 **安装更新**，在 Android 安装界面确认。首次使用时，系统可能要求允许 Lexi 安装应用。
+
+发布新版预览包时，提高 Gradle 中的 `versionCode` 和 `versionName`，继续使用现有预览包的包名与签名。将已签名的 APK 以 `Lexi-vX.Y.Z-preview.apk` 为名，上传到标签为 `vX.Y.Z-preview` 的 GitHub Release，再公开发布。应用从 Releases 读取发布说明、APK 和 GitHub 提供的 SHA-256 摘要。
 
 ## 开始使用
 

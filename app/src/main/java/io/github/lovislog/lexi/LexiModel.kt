@@ -34,6 +34,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     var photoOrigin: AppLocation? = null
 
     private val application = app as LexiApplication
+    val appUpdates by lazy { AppUpdates(application, viewModelScope) }
     private val settings = application.settings
     private val repository = application.repository
     val appearance = application.appearance.state

@@ -135,6 +135,11 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                 valueRange = 5f..50f, steps = 8,
             )
         }
+        if (model.appUpdates.availableForThisBuild) {
+            FoldingCard(tr("应用更新", "App updates"), trailing = model.appUpdates.currentVersion) {
+                AppUpdateSettings(model.appUpdates)
+            }
+        }
         FoldingCard(tr("关于 Lexi", "About Lexi")) { AboutLexi() }
     }
 }
