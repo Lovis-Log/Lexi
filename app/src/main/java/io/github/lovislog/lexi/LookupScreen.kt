@@ -9,51 +9,189 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
-internal fun LookupPanel(
+internal fun LookupSearchBar(
+    modifier: Modifier,
     query: String,
     context: String,
-    state: LookupState,
-    saved: List<SavedCard>,
-    working: Boolean,
+    active: Boolean,
+    contextVersion: Int,
+    queryFocus: FocusRequester,
+    contextFocus: FocusRequester,
+    onQuery: (String) -> Unit,
+    onContext: (String) -> Unit,
+    onFocusQuery: () -> Unit,
+    onFocusContext: () -> Unit,
+    onSearch: () -> Unit,
+    onCamera: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    var showContext by key(contextVersion) { rememberSaveable { mutableStateOf(context.isNotBlank()) } }
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    val queryLabel = tr("要查的词句", "Word or expression")
+    val searchLabel = tr("查询", "Search")
+    val optionsLabel = tr("查词选项", "Lookup options")
+    val canSearch = query.isNotBlank()
+    fun submit() {
+        if (!canSearch) return
+        focus.clearFocus()
+        onSearch()
+    }
+
+    Column(modifier) {
+        FrostedCard(Modifier.fillMaxWidth(), radius = 28) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = { if (canSearch) submit() else onFocusQuery() },
+                    modifier = Modifier.semantics { contentDescription = searchLabel },
+                ) {
+                    Canvas(Modifier.size(22.dp)) {
+                        drawLookupMark(if (canSearch) colors.primary else colors.onSurfaceVariant)
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
+                        modifier = Modifier.fillMaxWidth().focusRequester(queryFocus)
+                            .semantics { if (active) contentDescription = queryLabel },
+                        enabled = active,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        cursorBrush = SolidColor(colors.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        decorationBox = { input ->
+                            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                input()
+                            }
+                        },
+                    )
+                    if (!active) Box(
+                        Modifier.matchParentSize().clickable(onClick = onFocusQuery)
+                            .semantics { contentDescription = queryLabel },
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { menuOpen = true },
+                        modifier = Modifier.semantics { contentDescription = optionsLabel },
+                    ) {
+                        Canvas(Modifier.size(20.dp)) {
+                            val stroke = 2.dp.toPx()
+                            drawLine(colors.onSurfaceVariant, Offset(size.width * 0.22f, center.y),
+                                Offset(size.width * 0.78f, center.y), stroke, StrokeCap.Round)
+                            drawLine(colors.onSurfaceVariant, Offset(center.x, size.height * 0.22f),
+                                Offset(center.x, size.height * 0.78f), stroke, StrokeCap.Round)
+                        }
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (showContext) tr("收起上下文", "Hide context") else tr("补充上下文", "Add context")) },
+                            leadingIcon = { ContextMark() },
+                            onClick = {
+                                menuOpen = false
+                                showContext = !showContext
+                                if (showContext) onFocusContext() else focus.clearFocus()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(tr("拍照或从相册识字", "Read text from a photo")) },
+                            leadingIcon = { CameraMark() },
+                            onClick = {
+                                menuOpen = false
+                                focus.clearFocus()
+                                onCamera()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        AnimatedVisibility(showContext) {
+            LookupContextField(context, onContext, Modifier.padding(top = 8.dp).focusRequester(contextFocus))
+        }
+    }
+}
+
+@Composable
+private fun ContextMark() {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Canvas(Modifier.size(22.dp)) {
+        val unit = size.width / 24f
+        val stroke = 1.6f * unit
+        val bubble = Path().apply {
+            moveTo(6f * unit, 5f * unit)
+            lineTo(18f * unit, 5f * unit)
+            quadraticTo(20f * unit, 5f * unit, 20f * unit, 7f * unit)
+            lineTo(20f * unit, 15f * unit)
+            quadraticTo(20f * unit, 17f * unit, 18f * unit, 17f * unit)
+            lineTo(10f * unit, 17f * unit)
+            lineTo(6f * unit, 20f * unit)
+            lineTo(6f * unit, 17f * unit)
+            quadraticTo(4f * unit, 17f * unit, 4f * unit, 15f * unit)
+            lineTo(4f * unit, 7f * unit)
+            quadraticTo(4f * unit, 5f * unit, 6f * unit, 5f * unit)
+            close()
+        }
+        drawPath(bubble, color, style = Stroke(stroke))
+        drawLine(color, Offset(8f * unit, 9.5f * unit), Offset(16f * unit, 9.5f * unit), stroke, StrokeCap.Round)
+        drawLine(color, Offset(8f * unit, 13f * unit), Offset(13f * unit, 13f * unit), stroke, StrokeCap.Round)
+    }
+}
+
+internal fun DrawScope.drawLookupMark(color: Color) {
+    val unit = size.width / 24f
+    val stroke = 1.6f * unit
+    drawCircle(color, 6f * unit, Offset(10f * unit, 10f * unit), style = Stroke(stroke))
+    drawLine(color, Offset(14.5f * unit, 14.5f * unit), Offset(20f * unit, 20f * unit), stroke, StrokeCap.Round)
+}
+
+@Composable
+internal fun SelectionLookupForm(
+    query: String,
+    context: String,
+    loading: Boolean,
     onQuery: (String) -> Unit,
     onContext: (String) -> Unit,
     onSearch: () -> Unit,
-    onSave: (LookupResult) -> Unit,
-    onSettings: () -> Unit,
-    onLinkedLookup: (LookupInput) -> Unit,
-    onCamera: (() -> Unit)? = null,
-    compact: Boolean = false,
-    recent: (@Composable () -> Unit)? = null,
+    contextVersion: Int = 0,
 ) {
-    var showContext by rememberSaveable { mutableStateOf(context.isNotBlank()) }
-    val loading = state is LookupState.Loading
+    var showContext by key(contextVersion) { rememberSaveable { mutableStateOf(context.isNotBlank()) } }
     val focus = LocalFocusManager.current
     val queryLabel = tr("要查的词句", "Word or expression")
-    val placeholder = tr(
-        "输入单词或中文场景，如 get away with / 如何委婉拒绝邀请",
-        "Enter a word or describe a situation, e.g. get away with",
-    )
 
     LaunchedEffect(context.isNotBlank()) {
         if (context.isNotBlank()) showContext = true
@@ -61,42 +199,18 @@ internal fun LookupPanel(
 
     FrostedCard(Modifier.fillMaxWidth(), radius = 26) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                BasicTextField(
-                    value = query,
-                    onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
-                    modifier = Modifier.weight(1f)
-                        .semantics { contentDescription = queryLabel },
-                    enabled = !loading,
-                    minLines = if (compact) 2 else 3,
-                    maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { input ->
-                        Box(Modifier.fillMaxWidth().padding(top = 5.dp)) {
-                            if (query.isEmpty()) Text(placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            input()
-                        }
-                    },
-                )
-                if (onCamera != null) {
-                    val cameraLabel = tr("拍照或从相册识字", "Read text from a photo")
-                    IconButton(onClick = { focus.clearFocus(); onCamera() }, enabled = !loading,
-                        modifier = Modifier.semantics { contentDescription = cameraLabel }) { CameraMark() }
-                }
-            }
+            BasicTextField(
+                value = query,
+                onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = queryLabel },
+                enabled = !loading,
+                minLines = 2,
+                maxLines = 5,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            )
             AnimatedVisibility(showContext) {
-                OutlinedTextField(
-                    value = context,
-                    onValueChange = { if (it.length <= LookupInput.MaxContextLength || it.length < context.length) onContext(it) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(tr("原句或语境（选填）", "Source sentence or context")) },
-                    placeholder = { Text(tr("例如：对老板说 / 邮件里用 / 吵架后哄人 / 法律语境",
-                        "For example: talking to your boss / in an email / after an argument / legal context")) },
-                    shape = RoundedCornerShape(16.dp),
-                    maxLines = 4,
-                    enabled = !loading,
-                )
+                LookupContextField(context, onContext, enabled = !loading)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { showContext = !showContext }) {
@@ -115,10 +229,37 @@ internal fun LookupPanel(
             }
         }
     }
-    recent?.invoke()
+}
 
+@Composable
+private fun LookupContextField(
+    context: String, onContext: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+) {
+    OutlinedTextField(
+        value = context,
+        onValueChange = { if (it.length <= LookupInput.MaxContextLength || it.length < context.length) onContext(it) },
+        modifier = modifier.fillMaxWidth(),
+        label = { Text(tr("原句或语境（选填）", "Source sentence or context")) },
+        shape = RoundedCornerShape(16.dp),
+        maxLines = 4,
+        enabled = enabled,
+    )
+}
+
+@Composable
+internal fun LookupResultContent(
+    state: LookupState,
+    cards: List<SavedCard>,
+    working: Boolean,
+    onSave: (LookupResult) -> Unit,
+    onRemove: (LookupResult) -> Unit,
+    onSettings: () -> Unit,
+    onLinkedLookup: (LookupInput) -> Unit,
+    onRetry: (() -> Unit)? = null,
+    showIdleHint: Boolean = false,
+) {
     when (state) {
-        LookupState.Idle -> if (compact) {
+        LookupState.Idle -> if (showIdleHint) {
             Text(
                 tr("新查询会发送到已配置的 AI 接口。", "New queries are sent to the configured AI endpoint."),
                 style = MaterialTheme.typography.bodySmall,
@@ -136,16 +277,19 @@ internal fun LookupPanel(
                 if (state.opensSettings) TextButton(onClick = onSettings) {
                     Text(tr("打开 Lexi 设置", "Open Lexi Settings"))
                 }
+                if (onRetry != null) TextButton(onClick = onRetry) {
+                    Text(tr("重试", "Try again"))
+                }
             }
         }
         is LookupState.Ready -> key(state.result.id) {
-            val existing = saved.firstOrNull { it.id == state.result.id }
+            val existing = cards.firstOrNull { it.id == state.result.id }
             val canUpdate = existing != null &&
                 existing.result.explanation.analysisVersion < state.result.explanation.analysisVersion
             LookupExplanation(
-                state.result, onLinkedLookup, saved = existing != null && !canUpdate,
-                working = working, canUpdate = canUpdate,
-                onSave = { onSave(state.result) },
+                state.result, onLinkedLookup, saved = existing != null, working = working,
+                onSave = { if (existing == null) onSave(state.result) else onRemove(state.result) },
+                onUpdate = if (canUpdate) ({ onSave(state.result) }) else null,
             )
         }
     }
@@ -158,8 +302,8 @@ internal fun LookupExplanation(
     onLookup: (LookupInput) -> Unit,
     saved: Boolean = false,
     working: Boolean = false,
-    canUpdate: Boolean = false,
     onSave: (() -> Unit)? = null,
+    onUpdate: (() -> Unit)? = null,
 ) = LookupReading {
     val answer = result.explanation
     val word = answer.wordAnalysis
@@ -195,7 +339,7 @@ internal fun LookupExplanation(
                 verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     if (chineseTerm) {
-                        ResultCaption(tr("中文原词", "Chinese source"), result.chineseHeadword)
+                        Text(result.input.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     } else {
                         InteractiveEnglishText(answer.headSegments, answer.answerEn, onLookup,
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
@@ -204,20 +348,20 @@ internal fun LookupExplanation(
                             color = colors.onSurfaceVariant)
                     }
                 }
-                if (onSave != null) {
+                if (onSave != null) Column(horizontalAlignment = Alignment.End) {
                     FilledTonalButton(
-                        onClick = onSave, enabled = !saved && !working,
+                        onClick = onSave, enabled = !working,
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
+                            containerColor = if (saved) colors.surfaceVariant else colors.primaryContainer,
+                            contentColor = if (saved) colors.onSurfaceVariant else colors.onPrimaryContainer,
                         ),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        val label = when {
-                            saved -> tr("已加入词库", "Saved")
-                            canUpdate -> tr("更新词条", "Update entry")
-                            else -> tr("+ 加入词库", "+ Save")
-                        }
-                        Text(label, style = MaterialTheme.typography.labelMedium)
+                        Text(if (saved) tr("已加入 · 点击取消", "Saved · Remove") else tr("+ 加入词库", "+ Save"),
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (onUpdate != null) TextButton(onClick = onUpdate, enabled = !working) {
+                        Text(tr("更新词条", "Update entry"))
                     }
                 }
             }
@@ -233,7 +377,10 @@ internal fun LookupExplanation(
                     ResultCaption(tr("语气与场景", "Tone and situation"), englishSentence.toneAndScene)
                 }
                 chineseTerm -> ChineseEquivalentCards(result.englishEquivalents, onLookup)
-                else -> ResultPhonetics(answer)
+                else -> {
+                    ResultPhonetics(answer)
+                    if (answer.kind == ContentKind.WORD) QuickDefinitions(answer)
+                }
             }
             val grammar = word?.grammarSkeleton?.joinToString("\n") ?: answer.grammar
             if (grammar.isNotBlank()) {
@@ -351,6 +498,33 @@ internal fun LookupExplanation(
         trailing = tr("常见误区", "Common mistakes"), radius = 24) {
         Text(answer.pitfalls.ifBlank { noNotes }, style = MaterialTheme.typography.bodyMedium,
             color = if (answer.pitfalls.isBlank()) colors.onSurfaceVariant else Color(0xFF93470C))
+    }
+}
+
+@Composable
+private fun QuickDefinitions(answer: Explanation) {
+    val senses = answer.senses.asSequence().filter { it.zh.isNotBlank() }
+        .distinctBy { it.zh }.take(3).toList()
+    if (senses.isEmpty() && answer.meaningZh.isBlank()) return
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(tr("常用释义", "Common meanings"), color = colors.onPrimaryContainer,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        if (senses.isEmpty()) {
+            Text(answer.meaningZh, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        } else {
+            senses.forEach { sense ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+                    if (sense.pos.isNotBlank()) ResultPill(sense.pos, colors.surface, colors.onSurfaceVariant)
+                    Text(sense.zh, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
@@ -606,15 +780,19 @@ internal fun FoldingCard(
     trailing: String? = null,
     initiallyExpanded: Boolean = false,
     radius: Int = 22,
+    expandedOverride: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    var expanded by rememberSaveable(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
-    LaunchedEffect(initiallyExpanded) { if (initiallyExpanded) expanded = true }
+    var localExpanded by rememberSaveable(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    LaunchedEffect(initiallyExpanded) { if (initiallyExpanded) localExpanded = true }
+    val expanded = expandedOverride ?: localExpanded
     FrostedCard(Modifier.fillMaxWidth(), radius = radius) {
         Column {
             Row(
                 Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) tr("收起", "Collapse") else tr("展开", "Expand")) {
-                    expanded = !expanded
+                    localExpanded = !expanded
+                    onExpandedChange?.invoke(!expanded)
                 }.padding(horizontal = 16.dp, vertical = 13.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

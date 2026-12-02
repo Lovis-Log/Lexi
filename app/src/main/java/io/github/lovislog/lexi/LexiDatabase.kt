@@ -85,8 +85,11 @@ internal interface LexiDao {
     @Update
     suspend fun update(card: CardRow)
 
-    @Query("UPDATE flashcards SET archived = :archived WHERE id = :id")
-    suspend fun setArchived(id: String, archived: Boolean)
+    @Query("UPDATE flashcards SET archived = :archived WHERE id IN (:ids) AND archived != :archived")
+    suspend fun setArchived(ids: List<String>, archived: Boolean): Int
+
+    @Query("DELETE FROM flashcards WHERE id IN (:ids)")
+    suspend fun deleteCards(ids: List<String>): Int
 }
 
 internal val LexiMigration1To2 = object : Migration(1, 2) {

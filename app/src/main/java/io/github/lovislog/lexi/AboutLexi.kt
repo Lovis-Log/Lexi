@@ -5,14 +5,17 @@ import androidx.compose.runtime.Composable
 @Composable
 internal fun AboutLexi() {
     Note(tr("查词和翻译", "Lookup and translation"),
-        tr("输入单词、短语、英文原句或中文表达。补充原句、场景或对象后，Lexi 会按语境提供双语释义、搭配、句型和例句。点击虚下划线可带着原句继续查词，点击同境表达可查相关词。",
-            "Look up words, phrases, English sentences, or Chinese expressions. Add the source sentence, situation, or audience to get contextual definitions, patterns, collocations, and examples. Tap an underline to look up the expression in context, or tap a related expression to explore it."))
+        tr("输入词句后，点放大镜或键盘的搜索键打开结果页。英文单词的常用释义显示在音标下方。点右侧「＋ → 补充上下文」可添加原句、场景或对象。点击结果中的虚下划线或同境表达可继续查词。查词首页的「最近查询」可打开最近 6 条记录。",
+            "Enter a word or expression and tap the magnifier or the keyboard’s Search key. Common meanings for English words appear below the pronunciation. Tap + → Add context to include the source sentence, situation, or audience. Tap an underlined or related expression to look it up. Recent lookups shows the six latest entries."))
     Note(tr("照片查词", "Photo lookup"),
-        tr("拍照或从相册选图后，在全屏中框选目标文字。点「用 AI 识图」会将框内图像发送给已配置的 AI 接口，由支持图片的模型识别并解析。",
-            "Take or choose a photo and select the text area in the full-screen crop tool. Tap Analyze with AI to send the selected area to a model that accepts images."))
-    Note(tr("词库和复习", "Library and review"),
-        tr("保存词条即可加入复习。认读（Recognition）从英语回想含义，表达（Expression）从中文或提示回想英语。翻面核对后，「忘了」和「模糊」会安排本轮再学，「掌握」计入今日已复习。FSRS 会根据评分安排下次复习。",
-            "Save an entry to add it to review. Recognition prompts you to recall the meaning of English. Expression prompts you to recall English from Chinese or a hint. Flip the card to check your answer. Forgot and Unsure bring it back later in the session, and Got it counts as completed. FSRS schedules the next review."))
+        tr("点搜索框右侧「＋ → 拍照或从相册识字」，选取图片后框出目标文字。点「用 AI 识图」会提交框内图像。照片和文字查词共用「AI 接口」中配置的模型，识图需要模型支持图片输入。",
+            "Tap + → Read text from a photo, choose or take a photo, and select the text area. Tap Analyze with AI to submit the crop. Text and photo lookups use the same model in AI endpoint settings. Photo lookup requires a model that accepts images."))
+    Note(tr("词库管理", "Managing your library"),
+        tr("结果页的「加入词库」可保存词句，再点一次可移出。词库可按语言和类型筛选。点「管理」选择卡片后，可以批量暂停、恢复复习或删除。",
+            "Save entries from the result page and tap the saved button again to remove them. Filter your library by language and type. Tap Manage to select cards and pause, resume, or delete them in bulk."))
+    Note(tr("复习设置", "Review settings"),
+        tr("在「设置 → 复习设置」中可显示或隐藏复习入口，开启时可调整每日复习词数上限。复习混合认读和表达题面。翻面核对后，「忘了」和「模糊」会让卡片在本轮再次出现，「掌握」计入今日已复习。FSRS 根据评分安排下次复习。",
+            "Show or hide the Review tab in Settings → Review settings. When enabled, you can adjust the daily limit. Sessions mix recognition and expression prompts. Flip a card to check your answer. Forgot and Unsure bring it back during the session, and Got it counts as completed. FSRS schedules the next review."))
     Note(tr("CEFR 难度 · A1 到 C2", "CEFR difficulty · A1 to C2"),
         tr("A1 入门，A2 基础，B1 中级，B2 中高级，C1 高级，C2 熟练。以 B1 为例，通常能理解熟悉场景中的清晰表达，并应对多数日常交流。词条上的级别是模型对用法难度的估计。",
             "A1 is beginner, A2 elementary, B1 intermediate, B2 upper intermediate, C1 advanced, and C2 proficient. At B1, learners typically grasp the main points of clear language on familiar topics. An entry's level is the model's estimate of usage difficulty."))

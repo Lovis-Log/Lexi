@@ -2,6 +2,7 @@ package io.github.lovislog.lexi
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -124,16 +125,33 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             }
         }
         var limit by remember(appearance.dailyLimit) { mutableFloatStateOf(appearance.dailyLimit.toFloat()) }
-        FoldingCard(tr("每日复习词数上限", "Daily review limit"), trailing = limit.roundToInt().toString()) {
-            Text(tr("每天可复习的不同词句总数，包含新卡和旧卡。同一词句的多个语境卡和当天的重复复习只计一次。",
-                "Counts distinct words and phrases across new and existing cards. Different contexts and repeats count once per day."),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Slider(
-                value = limit,
-                onValueChange = { limit = it },
-                onValueChangeFinished = { model.updateAppearance { it.copy(dailyLimit = limit.roundToInt()) } },
-                valueRange = 5f..50f, steps = 8,
-            )
+        FoldingCard(tr("复习设置", "Review settings")) {
+            SectionTitle(tr("是否显示复习窗口", "Show the Review tab"))
+            ChoiceRow {
+                ChoicePill(tr("是", "Yes"), appearance.reviewEnabled) {
+                    model.updateAppearance { it.copy(reviewEnabled = true) }
+                }
+                ChoicePill(tr("否", "No"), !appearance.reviewEnabled) {
+                    model.updateAppearance { it.copy(reviewEnabled = false) }
+                }
+            }
+            AnimatedVisibility(appearance.reviewEnabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        SectionTitle(tr("每日复习词数上限", "Daily review limit"))
+                        Text(limit.roundToInt().toString(), style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(tr("每天可复习的不同词句总数，包含新卡和旧卡。同一词句的多个语境卡和当天的重复复习只计一次。",
+                        "Counts distinct words and phrases across new and existing cards. Different contexts and repeats count once per day."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = limit,
+                        onValueChange = { limit = it },
+                        onValueChangeFinished = { model.updateAppearance { it.copy(dailyLimit = limit.roundToInt()) } },
+                        valueRange = 5f..50f, steps = 8,
+                    )
+                }
+            }
         }
         if (model.appUpdates.availableForThisBuild) {
             FoldingCard(tr("应用更新", "App updates"), trailing = model.appUpdates.currentVersion) {
@@ -162,7 +180,6 @@ private fun ProviderForm(
     onModel: (String) -> Unit,
 ) {
     var keyVisible by remember { mutableStateOf(false) }
-    var visionModel by rememberSaveable(config.visionModel) { mutableStateOf(config.visionModel) }
     val focus = LocalFocusManager.current
     val canAuthenticate = base.isNotBlank() && apiKey.isNotBlank()
     if (config.hasKey) {
@@ -216,21 +233,13 @@ private fun ProviderForm(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         enabled = !form.busy,
-        supportingText = { Text(tr("从接口获取后选择，也可手动填写模型 ID。", "Choose a fetched model or enter its ID.")) },
+        supportingText = { Text(tr("查询与照片识字共用此模型。照片识字需要模型支持图片输入。",
+            "Text and photo lookups share this model. Photo lookup requires image input support.")) },
     )
     TextButton(enabled = !form.busy && form.models.isNotEmpty(), onClick = { app.setModelPicker(true) }) {
         Text(tr("选取模型", "Choose model"))
     }
 
-    OutlinedTextField(
-        value = visionModel,
-        onValueChange = { visionModel = it },
-        label = { Text(tr("识图模型 ID（选填）", "Vision model ID (optional)")) },
-        supportingText = { Text(tr("照片查词使用当前接口。留空时，DeepSeek 官方接口用 deepseek-flash，其他接口用主模型。", "Photo lookup uses this endpoint. If blank, the official DeepSeek endpoint uses deepseek-flash and other endpoints use the main model.")) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        enabled = !form.busy,
-    )
     form.feedback?.let { feedback ->
         Text(
             feedback.text.display(),
@@ -243,7 +252,7 @@ private fun ProviderForm(
         enabled = !form.busy && canAuthenticate && model.isNotBlank(),
         onClick = {
             focus.clearFocus()
-            app.saveProvider(base, model, apiKey, visionModel)
+            app.saveProvider(base, model, apiKey)
         },
     ) { Text(tr("保存并测试", "Save and test")) }
 

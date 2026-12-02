@@ -3,6 +3,7 @@ package io.github.lovislog.lexi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +12,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
@@ -20,15 +24,17 @@ import java.util.Locale
 
 @Composable
 internal fun RecentLookups(
-    history: List<HistoryRow>, busy: Boolean, onOpen: (LookupInput) -> Unit, showHistory: () -> Unit,
+    history: List<HistoryRow>, expanded: Boolean, onExpand: (Boolean) -> Unit,
+    onOpen: (LookupInput) -> Unit, showHistory: () -> Unit,
 ) {
-    FoldingCard(tr("最近查询", "Recent lookups"), tr("${history.size} 条", "${history.size}")) {
+    FoldingCard(tr("最近查询", "Recent lookups"), tr("${history.size} 条", "${history.size}"),
+        expandedOverride = expanded, onExpandedChange = onExpand) {
         if (history.isEmpty()) Text(tr("暂无查询记录", "No recent lookups"), style = MaterialTheme.typography.bodySmall)
-        history.take(4).chunked(2).forEach { pair ->
+        history.take(6).chunked(2).forEach { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { item ->
                     Surface(
-                        onClick = { onOpen(item.input) }, enabled = !busy,
+                        onClick = { onOpen(item.input) },
                         modifier = Modifier.weight(1f), shape = RoundedCornerShape(13.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                     ) {
@@ -113,12 +119,22 @@ internal fun HistoryPage(
 }
 
 @Composable
-internal fun SearchField(value: String, onChange: (String) -> Unit, label: String) {
+internal fun SearchField(value: String, onChange: (String) -> Unit, label: String, clearable: Boolean = false) {
     OutlinedTextField(
         value, onChange, modifier = Modifier.fillMaxWidth().background(
             MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(50),
         ),
         placeholder = { Text(label) }, singleLine = true, shape = RoundedCornerShape(50),
+        trailingIcon = if (clearable && value.isNotEmpty()) ({
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            val clearSearchLabel = tr("清空搜索", "Clear search")
+            IconButton(onClick = { onChange("") }, modifier = Modifier.semantics { contentDescription = clearSearchLabel }) {
+                Canvas(Modifier.size(12.dp)) {
+                    drawLine(color, Offset.Zero, Offset(size.width, size.height), strokeWidth = 1.5.dp.toPx())
+                    drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.5.dp.toPx())
+                }
+            }
+        }) else null,
         colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant),
     )
 }

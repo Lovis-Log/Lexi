@@ -134,8 +134,12 @@ internal class LexiRepository(
             updated
         }
 
-    suspend fun setArchived(card: SavedCard, archived: Boolean) {
-        dao.setArchived(card.id, archived)
+    suspend fun setArchived(ids: List<String>, archived: Boolean): Int = database.withTransaction {
+        ids.chunked(900).sumOf { dao.setArchived(it, archived) }
+    }
+
+    suspend fun deleteCards(ids: List<String>): Int = database.withTransaction {
+        ids.chunked(900).sumOf { dao.deleteCards(it) }
     }
 
     suspend fun export(uri: Uri): Int = withContext(Dispatchers.IO) {

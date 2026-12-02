@@ -18,13 +18,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 internal data class ProviderConfig(
-    val baseUrl: String, val model: String, val apiKey: String, val visionModel: String = "",
+    val baseUrl: String, val model: String, val apiKey: String,
 ) {
     override fun toString() = "ProviderConfig(model=$model)"
 }
 
 internal data class ProviderInfo(
-    val baseUrl: String, val model: String, val hasKey: Boolean, val visionModel: String = "",
+    val baseUrl: String, val model: String, val hasKey: Boolean,
 )
 
 internal class ProviderSettings(context: Context) {
@@ -38,8 +38,7 @@ internal class ProviderSettings(context: Context) {
 
     suspend fun info(): ProviderInfo {
         val prefs = store.data.first()
-        return ProviderInfo(prefs[baseKey] ?: DefaultBaseUrl, prefs[modelKey].orEmpty(), prefs[secretKey] != null,
-            prefs[visionKey].orEmpty())
+        return ProviderInfo(prefs[baseKey] ?: DefaultBaseUrl, prefs[modelKey].orEmpty(), prefs[secretKey] != null)
     }
 
     suspend fun config(): ProviderConfig? = withContext(Dispatchers.IO) {
@@ -47,25 +46,25 @@ internal class ProviderSettings(context: Context) {
         val ciphertext = prefs[secretKey] ?: return@withContext null
         val model = prefs[modelKey] ?: return@withContext null
         val key = readKey(ciphertext)
-        ProviderConfig(prefs[baseKey] ?: DefaultBaseUrl, model, key, prefs[visionKey].orEmpty())
+        ProviderConfig(prefs[baseKey] ?: DefaultBaseUrl, model, key)
     }
 
-    suspend fun draft(base: String, model: String, apiKey: String, vision: String = ""): ProviderConfig =
+    suspend fun draft(base: String, model: String, apiKey: String): ProviderConfig =
         withContext(Dispatchers.IO) {
         val url = endpoint(base) ?: throw LookupFailure("请输入有效的 HTTPS 接口地址。", "Enter a valid HTTPS endpoint.")
         val name = model.trim()
-        if (listOf(name, vision.trim()).any { it.length > 150 }) throw LookupFailure("模型名称过长，请从模型列表选择。", "The model ID is too long. Choose a model from the list.")
+        if (name.length > 150) throw LookupFailure("模型名称过长，请从模型列表选择。", "The model ID is too long. Choose a model from the list.")
         val typed = apiKey.trim()
         if (typed.length > 2048 || typed.any { it.code !in 33..126 }) {
             throw LookupFailure("API Key 含有无效字符。", "The API key contains invalid characters.")
         }
-        if (typed.isNotEmpty()) return@withContext ProviderConfig(base.trim(), name, typed, vision.trim())
+        if (typed.isNotEmpty()) return@withContext ProviderConfig(base.trim(), name, typed)
         val prefs = store.data.first()
         val ciphertext = prefs[secretKey]
         if (ciphertext == null || endpoint(prefs[baseKey] ?: DefaultBaseUrl) != url) {
             throw LookupFailure("首次配置或切换接口时，请填写 API Key。", "Enter an API key when setting up or switching endpoints.")
         }
-        ProviderConfig(base.trim(), name, readKey(ciphertext), vision.trim())
+        ProviderConfig(base.trim(), name, readKey(ciphertext))
     }
 
     suspend fun save(config: ProviderConfig): ProviderInfo = withContext(Dispatchers.IO) {
@@ -73,9 +72,9 @@ internal class ProviderSettings(context: Context) {
             prefs[secretKey] = encrypt(config.apiKey)
             prefs[baseKey] = config.baseUrl
             prefs[modelKey] = config.model
-            prefs[visionKey] = config.visionModel
+            prefs.remove(visionKey)
         }
-        ProviderInfo(config.baseUrl, config.model, hasKey = true, config.visionModel)
+        ProviderInfo(config.baseUrl, config.model, hasKey = true)
     }
 
     private fun readKey(ciphertext: String): String = try {

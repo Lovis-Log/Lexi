@@ -233,17 +233,17 @@ class ProviderApiTest {
     }
 
     @Test
-    fun selectedImageUsesVisionJsonModeAndRetainsTheCompletePayload() = runBlocking {
+    fun selectedImageUsesTheConfiguredModelAndRetainsTheCompletePayload() = runBlocking {
         val response = """{"extracted_text":"They argued but soon made up.","detected_type":"en_sentence","payload":$EnglishSentence}"""
         val server = ProviderFixture(200 to reply(response))
         val result = server.service.explainImage("aW1hZ2U=", "", Config)
         assertEquals(payload(EnglishSentence), result.explanation.analysisPayload)
         assertTrue(server.requests.single().body.contains("data:image/jpeg;base64,aW1hZ2U="))
-        assertEquals("deepseek-flash", payload(server.requests.single().body).getValue("model").jsonPrimitive.content)
+        assertEquals(Config.model, payload(server.requests.single().body).getValue("model").jsonPrimitive.content)
 
         val custom = ProviderFixture(200 to reply(response))
-        custom.service.explainImage("aW1hZ2U=", "", Config.copy(baseUrl = "https://example.com", visionModel = "vision-model"))
-        assertEquals("vision-model", payload(custom.requests.single().body).getValue("model").jsonPrimitive.content)
+        custom.service.explainImage("aW1hZ2U=", "", Config.copy(baseUrl = "https://example.com", model = "shared-model"))
+        assertEquals("shared-model", payload(custom.requests.single().body).getValue("model").jsonPrimitive.content)
         assertTrue(server.requests.single().body.contains("\"response_format\":{\"type\":\"json_object\"}"))
         val error = runCatching {
             decodeVisionAnalysis("""{"error":"unreadable","message_zh":"未识别到清晰文字，请重新框选"}""", "")

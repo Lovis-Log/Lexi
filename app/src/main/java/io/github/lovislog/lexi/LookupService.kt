@@ -126,9 +126,6 @@ internal class LookupService(
     }
 
     suspend fun explainImage(base64Jpeg: String, context: String, config: ProviderConfig): LookupResult {
-        val imageModel = config.visionModel.ifBlank {
-            if (endpoint(config.baseUrl)?.host == "api.deepseek.com") "deepseek-flash" else config.model
-        }
         val content = JsonArray(listOf(
             buildJsonObject {
                 put("type", "text")
@@ -139,7 +136,7 @@ internal class LookupService(
                 put("image_url", buildJsonObject { put("url", "data:image/jpeg;base64,$base64Jpeg") })
             },
         ))
-        return completeValidated(config.copy(model = imageModel), visionSystemPrompt, content) { decodeVisionAnalysis(it, context) }
+        return completeValidated(config, visionSystemPrompt, content) { decodeVisionAnalysis(it, context) }
     }
 
     private suspend fun complete(config: ProviderConfig, prompt: String, user: JsonElement): String {

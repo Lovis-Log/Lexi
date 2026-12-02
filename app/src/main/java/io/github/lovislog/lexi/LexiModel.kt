@@ -109,7 +109,13 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         else LocalizedText("已加入词库", "Added to library")
     }
 
-fun syncReviewSession(day: ReviewDay, active: Set<String>, due: List<SavedCard>) {
+    fun removeSaved(result: LookupResult) = action {
+        if (repository.deleteCards(listOf(result.id)) > 0) {
+            mutableNotice.value = LocalizedText("已移出词库", "Removed from library")
+        }
+    }
+
+    fun syncReviewSession(day: ReviewDay, active: Set<String>, due: List<SavedCard>) {
         mutableReviewSession.value = mutableReviewSession.value.sync(day, active, due)
     }
 
@@ -128,10 +134,15 @@ fun syncReviewSession(day: ReviewDay, active: Set<String>, due: List<SavedCard>)
         }
     }
 
-    fun archive(card: SavedCard) = action {
-        repository.setArchived(card, !card.archived)
-        mutableNotice.value = if (card.archived) LocalizedText("已恢复复习", "Review resumed")
-        else LocalizedText("已暂停复习", "Review paused")
+    fun setPaused(ids: List<String>, paused: Boolean) = action {
+        val count = repository.setArchived(ids, paused)
+        mutableNotice.value = if (paused) LocalizedText("已暂停 $count 张卡片的复习", "Paused $count cards")
+        else LocalizedText("已恢复 $count 张卡片的复习", "Resumed $count cards")
+    }
+
+    fun deleteCards(ids: List<String>) = action {
+        val count = repository.deleteCards(ids)
+        mutableNotice.value = LocalizedText("已删除 $count 张卡片", "Deleted $count cards")
     }
 
     fun fetchModels(base: String, key: String) = providerAction(LocalizedText("正在获取模型…", "Fetching models…")) {
@@ -144,9 +155,9 @@ fun syncReviewSession(day: ReviewDay, active: Set<String>, due: List<SavedCard>)
         )
     }
 
-    fun saveProvider(base: String, model: String, key: String, vision: String) =
+    fun saveProvider(base: String, model: String, key: String) =
         providerAction(LocalizedText("正在测试模型的 JSON 响应…", "Testing the model’s JSON response…")) {
-            val candidate = settings.draft(base, model, key, vision)
+            val candidate = settings.draft(base, model, key)
             if (candidate.model.isBlank()) throw LookupFailure("请先选择或填写模型。", "Choose or enter a model ID.")
             application.lookupService.verifyProvider(candidate)
             mutableProvider.value = settings.save(candidate)
