@@ -1,6 +1,9 @@
 package io.github.lovislog.lexi
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -19,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,7 +36,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,10 +56,13 @@ internal fun LookupSearchBar(
     onContext: (String) -> Unit,
     onFocusQuery: () -> Unit,
     onFocusContext: () -> Unit,
-    onSearch: () -> Unit,
+    onQueryFocused: (Boolean) -> Unit,
+    suggestions: List<SearchSuggestion>,
+    onSearch: (SearchSuggestion?) -> Unit,
     onCamera: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
     var showContext by key(contextVersion) { rememberSaveable { mutableStateOf(context.isNotBlank()) } }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
@@ -61,10 +70,10 @@ internal fun LookupSearchBar(
     val searchLabel = tr("查询", "Search")
     val optionsLabel = tr("查词选项", "Lookup options")
     val canSearch = query.isNotBlank()
-    fun submit() {
-        if (!canSearch) return
+    fun submit(candidate: SearchSuggestion? = null) {
+        if (candidate == null && !canSearch) return
         focus.clearFocus()
-        onSearch()
+        onSearch(candidate)
     }
 
     Column(modifier) {
@@ -83,9 +92,15 @@ internal fun LookupSearchBar(
                 }
                 Box(Modifier.weight(1f)) {
                     BasicTextField(
-                        value = query,
-                        onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
+                        value = if (field.text == query) field else TextFieldValue(query, TextRange(query.length)),
+                        onValueChange = {
+                            if (it.text.length <= LookupInput.MaxQueryLength || it.text.length < query.length) {
+                                field = it
+                                if (it.text != query) onQuery(it.text)
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth().focusRequester(queryFocus)
+                            .onFocusChanged { onQueryFocused(it.isFocused) }
                             .semantics { if (active) contentDescription = queryLabel },
                         enabled = active,
                         singleLine = true,
@@ -95,6 +110,13 @@ internal fun LookupSearchBar(
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                         decorationBox = { input ->
                             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text(
+                                    tr("输入单词、短语或例句…", "Enter a word, phrase, or sentence…"),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                                 input()
                             }
                         },
@@ -140,6 +162,15 @@ internal fun LookupSearchBar(
                 }
             }
         }
+        if (suggestions.isNotEmpty()) SearchSuggestionPanel(
+            query, suggestions, onSearch = ::submit,
+            onFill = { text ->
+                val value = text.take(LookupInput.MaxQueryLength)
+                field = TextFieldValue(value, TextRange(value.length))
+                onQuery(value)
+            },
+            modifier = Modifier.padding(top = 7.dp),
+        )
         AnimatedVisibility(showContext) {
             LookupContextField(context, onContext, Modifier.padding(top = 8.dp).focusRequester(contextFocus))
         }
@@ -259,6 +290,7 @@ internal fun LookupResultContent(
     showIdleHint: Boolean = false,
 ) {
     when (state) {
+        LookupState.ChooseSpelling -> Unit
         LookupState.Idle -> if (showIdleHint) {
             Text(
                 tr("新查询会发送到已配置的 AI 接口。", "New queries are sent to the configured AI endpoint."),
@@ -367,19 +399,25 @@ internal fun LookupExplanation(
             }
 
             when {
-                translation != null -> {
-
+                translation != null ->
                     ResultCaption(translation.primaryTranslation.tone, translation.primaryTranslation.explanationZh)
-                }
-                englishSentence != null -> {
-
-                    ResultCaption(tr("自然译文", "Natural translation"), englishSentence.naturalTranslationZh)
-                    ResultCaption(tr("语气与场景", "Tone and situation"), englishSentence.toneAndScene)
+                englishSentence != null || result.subType == LibrarySubType.SENTENCE -> {
+                    val typos = englishSentence?.typos.orEmpty()
+                    if (typos.isNotEmpty()) MeaningSummary(tr("拼写提示", "Spelling suggestions")) {
+                        typos.forEach { typo ->
+                            SummaryMeaning("${typo.original} → ${typo.suggestion}")
+                            if (typo.reason.isNotBlank()) Text(typo.reason, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    MeaningSummary(tr("自然译文", "Natural translation")) {
+                        SummaryMeaning(englishSentence?.naturalTranslationZh ?: answer.meaningZh)
+                    }
+                    englishSentence?.let { ResultCaption(tr("语气与场景", "Tone and situation"), it.toneAndScene) }
                 }
                 chineseTerm -> ChineseEquivalentCards(result.englishEquivalents, onLookup)
                 else -> {
                     ResultPhonetics(answer)
-                    if (answer.kind == ContentKind.WORD) QuickDefinitions(answer)
+                    QuickDefinitions(answer)
                 }
             }
             val grammar = word?.grammarSkeleton?.joinToString("\n") ?: answer.grammar
@@ -506,22 +544,15 @@ private fun QuickDefinitions(answer: Explanation) {
     val senses = answer.senses.asSequence().filter { it.zh.isNotBlank() }
         .distinctBy { it.zh }.take(3).toList()
     if (senses.isEmpty() && answer.meaningZh.isBlank()) return
-    val colors = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(tr("常用释义", "Common meanings"), color = colors.onPrimaryContainer,
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+    MeaningSummary(tr("常用释义", "Common meanings")) {
         if (senses.isEmpty()) {
-            Text(answer.meaningZh, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            SummaryMeaning(answer.meaningZh)
         } else {
+            val colors = MaterialTheme.colorScheme
             senses.forEach { sense ->
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
                     if (sense.pos.isNotBlank()) ResultPill(sense.pos, colors.surface, colors.onSurfaceVariant)
-                    Text(sense.zh, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold)
+                    SummaryMeaning(sense.zh, Modifier.weight(1f))
                 }
             }
         }
@@ -816,10 +847,31 @@ internal fun FoldingCard(
 }
 
 @Composable
+private fun MeaningSummary(label: String, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(label, color = colors.onPrimaryContainer,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        content()
+    }
+}
+
+@Composable
+private fun SummaryMeaning(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
 internal fun Chevron(up: Boolean) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val edge by animateFloatAsState(if (up) 0.62f else 0.38f, tween(240, easing = FastOutSlowInEasing),
+        label = "Chevron direction")
     Canvas(Modifier.size(16.dp)) {
-        val edgeY = size.height * if (up) 0.62f else 0.38f
+        val edgeY = size.height * edge
         val pointY = size.height - edgeY
         val stroke = 1.7.dp.toPx()
         drawLine(color, Offset(size.width * 0.22f, edgeY), Offset(center.x, pointY), stroke, StrokeCap.Round)

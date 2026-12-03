@@ -69,7 +69,7 @@ internal class LexiRepository(
                 return try {
                     lexiJson.decodeFromString<LookupResult>(row.resultJson)
                         .takeIf {
-                            val sameInput = if (version == LookupSchemaVersion) it.input == normalized else it.id == normalized.identity
+                            val sameInput = if (version >= 5) it.input == normalized else it.id == normalized.identity
                             sameInput && it.explanation.isValid()
                         }
                 } catch (_: SerializationException) {
@@ -77,7 +77,9 @@ internal class LexiRepository(
                 }
             }
             cached(LookupSchemaVersion)?.let { return@withLock remember(it) }
-            val legacy = cached(4) ?: cached(3) ?: cached(2) ?: cached(1)
+            val prior = cached(5)
+            if (prior != null && prior.explanation.englishSentence == null) return@withLock remember(prior)
+            val legacy = prior ?: cached(4) ?: cached(3) ?: cached(2) ?: cached(1)
             val config = try {
                 settings.config()
             } catch (failure: LookupFailure) {

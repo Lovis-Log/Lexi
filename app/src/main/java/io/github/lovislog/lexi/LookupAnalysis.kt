@@ -227,6 +227,7 @@ data class EnglishSentenceAnalysis(
     @SerialName("scene_companions") val sceneCompanions: List<SceneCompanion> = emptyList(),
     @SerialName("usage_note_en") val usageNoteEn: String = "",
     @SerialName("context_examples") val contextExamples: List<Example> = emptyList(),
+    val typos: List<SentenceTypo> = emptyList(),
 ) {
     internal fun isValid() = sourceEn.isNotBlank() && naturalTranslationZh.isNotBlank()
 
@@ -235,6 +236,9 @@ data class EnglishSentenceAnalysis(
         examples = contextExamples, englishSentence = this,
     )
 }
+
+@Serializable
+data class SentenceTypo(val original: String, val suggestion: String, val reason: String = "")
 
 @Serializable
 data class EnglishSentenceChunk(
@@ -263,7 +267,10 @@ internal fun List<EnglishSegment>.recreate(text: String) = text.isNotBlank() &&
 private val Han = Regex("\\p{sc=Han}")
 internal fun String.containsHan() = Han.containsMatchIn(this)
 private val Latin = Regex("\\p{sc=Latin}")
-private val EnglishSubject = Regex("^(?:I|you|he|she|it|we|they|there|this|that)\\s", RegexOption.IGNORE_CASE)
+private val EnglishSubject = Regex(
+    "^(?:I|you|he|she|it|we|they|there|this|that)(?:['’](?:m|re|s|ve|d|ll))?\\s",
+    RegexOption.IGNORE_CASE,
+)
 private val EnglishWords = Regex("\\s+")
 private val PhrasalParticles = setOf("away", "back", "by", "down", "for", "in", "into", "off", "on", "out", "over", "through", "to", "up", "with")
 private val ChineseClause = Regex("^(?:我[们想要会能该在把被没不已今天]?|你[们想要会能在没不]?|他[们想要会能在没不]?|她[们想要会能在没不]?|请|如何|怎么|能否|可以|今天|昨天|明天).{2,}")
@@ -305,6 +312,10 @@ internal fun LookupInput.decodeAnalysis(
     exactSource: Boolean = expectedFormat != LookupFormat.MIXED ||
         !(Han.containsMatchIn(text) && Latin.containsMatchIn(text)),
 ): Explanation {
+    if (payload.text("error") == "no_match") throw LookupFailure(
+        "没有找到这个词或表达。可以检查拼写，或补充出现它的上下文再试。",
+        "No match found for this expression. Check the spelling or try adding context.",
+    )
     val type = (payload["query_type"] as? JsonPrimitive)?.content ?: throw AnalysisFormatFailure("query_type")
     val schema = lookupSchemas[type] ?: throw AnalysisFormatFailure("query_type")
     val actualFormat = when (type) {
@@ -425,13 +436,31 @@ private fun LookupInput.decodeEnglishSentence(
             review.text("back_key_takeaway_zh").ifBlank { payload.text("grammar_breakdown_zh") },
         ),
     )
+    data.remove("typos")
     val raw = lexiJson.decodeFromJsonElement<EnglishSentenceAnalysis>(JsonObject(data))
     return raw.copy(
         ttsText = raw.ttsText.ifBlank { source },
         sourceSegments = raw.sourceSegments.alignedWith(source),
         sceneCompanions = raw.sceneCompanions.usable(),
         contextAdaptationNote = usableContext(raw.contextAdaptationNote),
+        typos = payload.sentenceTypos(source),
     )
+}
+
+private val SpellingToken = Regex("[a-zA-Z]+(?:['’\u002d][a-zA-Z]+)*")
+
+private fun JsonObject.sentenceTypos(source: String): List<SentenceTypo> {
+    val tokens = SpellingToken.findAll(source).map { it.value.searchKey() }.toSet()
+    return (get("typos") as? JsonArray).orEmpty().asSequence().mapNotNull { item ->
+        val typo = item as? JsonObject ?: return@mapNotNull null
+        val original = typo.text("original").trim()
+        val suggestion = typo.text("suggestion").trim()
+        val key = original.searchKey()
+        if (key !in tokens || key in ProtectedColloquialisms || key == suggestion.searchKey() ||
+            original.length > 60 || suggestion.isBlank() || suggestion.length > 60 ||
+            !suggestion.split(' ').all { SpellingToken.matches(it) }) return@mapNotNull null
+        SentenceTypo(original, suggestion, typo.text("reason").trim().take(120))
+    }.distinctBy { it.original.searchKey() }.take(8).toList()
 }
 
 private fun JsonObject.text(field: String) =

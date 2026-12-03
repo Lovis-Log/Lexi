@@ -2,8 +2,12 @@ package io.github.lovislog.lexi
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -35,20 +39,27 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
@@ -62,9 +73,15 @@ internal enum class Page(val label: LocalizedText) {
 private data class PageContent(
     val page: Page,
     val history: Boolean,
-    val result: Boolean,
-    val expandAiSettings: Boolean,
+    val resultVisit: Int?,
+    val photo: Boolean,
 )
+
+internal fun screenSlide(forward: Boolean, layoutDirection: LayoutDirection): ContentTransform {
+    val direction = if (forward == (layoutDirection == LayoutDirection.Ltr)) 1 else -1
+    return slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it * direction } togetherWith
+        slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it * direction }
+}
 
 internal data class AppLocation(
     val page: Page,
@@ -75,6 +92,8 @@ internal data class AppLocation(
     val lookup: LookupState,
     val scroll: Int,
     val resultOpen: Boolean = lookup != LookupState.Idle,
+    val checkSpelling: Boolean = false,
+    val spelling: SearchSpelling? = null,
 ) {
     fun showsLookup(input: LookupInput): Boolean =
         page == Page.LOOKUP && !historyOpen && resultOpen && lookup.readyFor(input)
@@ -94,7 +113,7 @@ internal fun <T> MutableList<T>.popThrough(matches: (T) -> Boolean): T? {
 @Composable
 internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(if (openSettings) Page.SETTINGS else Page.LOOKUP) }
-    var slideTabs by remember { mutableStateOf(false) }
+    var navigationForward by remember { mutableStateOf(true) }
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var managingHistory by rememberSaveable { mutableStateOf(false) }
     var openAi by rememberSaveable { mutableStateOf(openSettings) }
@@ -102,6 +121,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     var context by rememberSaveable { mutableStateOf("") }
     var contextVersion by rememberSaveable { mutableIntStateOf(0) }
     var resultOpen by rememberSaveable { mutableStateOf(false) }
+    var checkSpelling by rememberSaveable { mutableStateOf(false) }
     var composerAtTop by rememberSaveable { mutableStateOf(false) }
     var recentExpanded by rememberSaveable { mutableStateOf(false) }
     var managingLibrary by rememberSaveable { mutableStateOf(false) }
@@ -113,6 +133,8 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     var scrollStart by rememberSaveable { mutableIntStateOf(0) }
     val lookupScroll = rememberSaveable(lookupVisit, saver = ScrollState.Saver) { ScrollState(scrollStart) }
     val lookup by model.lookup.collectAsStateWithLifecycle()
+    val spelling by model.spelling.collectAsStateWithLifecycle()
+    val personalSearch by model.personalSearch.collectAsStateWithLifecycle()
     val cards by model.cards.collectAsStateWithLifecycle()
     val history by model.history.collectAsStateWithLifecycle()
     val reviewSession by model.reviewSession.collectAsStateWithLifecycle()
@@ -124,9 +146,15 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     val layoutDirection = LocalLayoutDirection.current
 
 
+    fun runLookup() {
+        if (checkSpelling) model.searchFromHome(LookupInput(query, context))
+        else model.search(query, context)
+    }
+
     LaunchedEffect(Unit) {
+        model.preloadSearchDictionary()
         model.loadProvider()
-        if (resultOpen && lookup == LookupState.Idle && query.isNotBlank()) model.search(query, context)
+        if (resultOpen && lookup == LookupState.Idle && query.isNotBlank()) runLookup()
     }
     LaunchedEffect(notice, appearance.english) {
         notice?.let {
@@ -134,7 +162,8 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
             model.clearNotice()
         }
     }
-    fun location() = AppLocation(page, historyOpen, openAi, query, context, lookup, lookupScroll.value, resultOpen)
+    fun location() = AppLocation(page, historyOpen, openAi, query, context, lookup, lookupScroll.value, resultOpen,
+        checkSpelling, spelling)
 
     fun rememberLocation(from: AppLocation = location()) {
         if (backStack.lastOrNull() == from) return
@@ -153,33 +182,38 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     }
 
     fun closeHistory() {
+        navigationForward = false
         historyOpen = false
         managingHistory = false
         centerLookupHome()
     }
 
-    fun navigateTo(destination: Page, fromTab: Boolean = false) {
-        slideTabs = fromTab && page != destination
+    fun navigateTo(destination: Page, fromTab: Boolean = false, back: Boolean = false) {
+        navigationForward = if (fromTab) destination.ordinal > page.ordinal else !back
         page = destination
     }
 
     fun restoreLocation(previous: AppLocation) {
         val current = location()
-        navigateTo(if (previous.page == Page.REVIEW && !appearance.reviewEnabled) Page.LOOKUP else previous.page)
+        navigateTo(if (previous.page == Page.REVIEW && !appearance.reviewEnabled) Page.LOOKUP else previous.page, back = true)
         historyOpen = previous.historyOpen
         openAi = previous.openAi
         query = previous.query
         context = previous.context
         resultOpen = previous.resultOpen
+        checkSpelling = previous.checkSpelling
         if (page == Page.LOOKUP && !historyOpen && !resultOpen) centerLookupHome()
         if (current.lookup != previous.lookup || current.scroll != previous.scroll) {
             resetLookupScroll(previous.scroll)
         }
-        model.restoreLookup(previous.lookup)
+        model.restoreLookup(previous.lookup, previous.spelling)
+        if (previous.resultOpen && previous.lookup == LookupState.Loading && query.isNotBlank()) runLookup()
     }
 
     fun closeResult() {
+        navigationForward = false
         resultOpen = false
+        checkSpelling = false
         query = ""
         context = ""
         contextVersion++
@@ -201,7 +235,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         if (previous != null) {
             restoreLocation(previous)
         } else if (page != Page.LOOKUP) {
-            navigateTo(Page.LOOKUP)
+            navigateTo(Page.LOOKUP, back = true)
             openAi = false
             if (resultOpen) closeResult() else centerLookupHome()
         } else if (resultOpen) {
@@ -222,14 +256,15 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         navigateTo(Page.SETTINGS)
     }
 
-    fun openResult(input: LookupInput) {
+    fun openResult(input: LookupInput, checkOriginalSpelling: Boolean = false) {
         navigateTo(Page.LOOKUP)
         query = input.text
         context = input.context
         historyOpen = false
         resultOpen = true
+        checkSpelling = checkOriginalSpelling
         resetLookupScroll()
-        model.search(query, context)
+        runLookup()
     }
 
     fun lookupAgain(input: LookupInput) {
@@ -242,6 +277,12 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         }
         rememberLocation(current)
         openResult(destination)
+    }
+
+    fun clearPhotoRequest() {
+        if (photoSubmitted) model.restoreLookup(model.photoOrigin?.lookup ?: LookupState.Idle, model.photoOrigin?.spelling)
+        photoSubmitted = false
+        model.photoOrigin = null
     }
 
     var pointer by remember(appearance.atmosphere) { mutableStateOf(Offset.Unspecified) }
@@ -263,7 +304,11 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 SnackbarHost(snackbar, Modifier.padding(bottom = if (page == Page.LIBRARY && managingLibrary) 78.dp else 0.dp))
             },
             bottomBar = {
-                if (page != Page.LIBRARY || !managingLibrary) {
+                AnimatedVisibility(
+                    visible = !showPhotos && (page != Page.LIBRARY || !managingLibrary),
+                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+                ) {
                     FloatingNavigation(page, appearance.reviewEnabled) { selected ->
                         if (selected == Page.LOOKUP) {
                             backStack.clear()
@@ -283,134 +328,145 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         ) { insets ->
             val content = PageContent(
                 page, history = page == Page.LOOKUP && historyOpen,
-                result = page == Page.LOOKUP && resultOpen,
-                expandAiSettings = page == Page.SETTINGS && openAi,
+                resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && !showPhotos },
+                photo = showPhotos,
             )
             AnimatedContent(
                 targetState = content,
                 modifier = Modifier.fillMaxSize().padding(insets).clipToBounds(),
                 contentAlignment = Alignment.TopCenter,
-                contentKey = { it.page },
-                transitionSpec = {
-                    if (slideTabs && initialState.page != targetState.page) {
-                        val forward = targetState.page.ordinal > initialState.page.ordinal
-                        val direction = if (forward == (layoutDirection == LayoutDirection.Ltr)) 1 else -1
-                        slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it * direction } togetherWith
-                            slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it * direction }
-                    } else {
-                        EnterTransition.None togetherWith ExitTransition.None
-                    }
-                },
-                label = "Tab content",
+                transitionSpec = { screenSlide(navigationForward, layoutDirection) },
+                label = "Page content",
             ) { shown ->
                 val modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
-                val destination = when {
-                    shown.history -> "History"
-                    shown.result -> "LookupResult"
-                    else -> shown.page.name
-                }
-                pageState.SaveableStateProvider(destination) {
-                    if (shown.history) {
+                when {
+                    shown.photo -> PhotoLookup(
+                        active = showPhotos,
+                        sending = photoSubmitted && lookup is LookupState.Loading,
+                        completed = photoSubmitted && lookup is LookupState.Ready,
+                        failure = (lookup as? LookupState.Failed)?.takeIf { photoSubmitted },
+                        onDismiss = {
+                            clearPhotoRequest()
+                            navigationForward = false
+                            showPhotos = false
+                        },
+                        onComplete = {
+                            model.photoOrigin?.let {
+                                rememberLocation(it.copy(query = "", context = "", lookup = LookupState.Idle))
+                            }
+                            (lookup as? LookupState.Ready)?.result?.input?.let { input ->
+                                query = input.text
+                                context = input.context
+                            }
+                            contextVersion++
+                            resultOpen = true
+                            checkSpelling = false
+                            photoSubmitted = false
+                            model.photoOrigin = null
+                            navigationForward = true
+                            resetLookupScroll()
+                            showPhotos = false
+                        },
+                        onClearRequest = ::clearPhotoRequest,
+                        onSettings = {
+                            val origin = model.photoOrigin ?: location()
+                            clearPhotoRequest()
+                            showPhotos = false
+                            openAiSettings(origin)
+                        },
+                        onVision = { image ->
+                            if (!photoSubmitted) model.photoOrigin = location()
+                            photoSubmitted = true
+                            model.searchImage(image, context)
+                        },
+                    )
+                    shown.resultVisit != null -> {
+                        val scroll = remember { lookupScroll }
+                        var lastLookup by remember { mutableStateOf(lookup) }
+                        var lastSpelling by remember { mutableStateOf(spelling) }
+                        val active = shown == content
+                        if (active) SideEffect {
+                            lastLookup = lookup
+                            lastSpelling = spelling
+                        }
+                        val displayedLookup = if (active) lookup else lastLookup
+                        Column(modifier.fillMaxHeight().padding(horizontal = 18.dp)) {
+                            TextButton(onClick = ::goBack, enabled = active) { Text(tr("← 返回", "← Back")) }
+                            Column(
+                                Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                (if (active) spelling else lastSpelling)?.let { hint ->
+                                    SearchSpellingNotice(hint, displayedLookup == LookupState.Loading) {
+                                        if (active) lookupAgain(it)
+                                    }
+                                }
+                                LookupResultContent(
+                                    displayedLookup, cards, working || !active, model::save, model::removeSaved,
+                                    onSettings = { if (active) openAiSettings() },
+                                    onLinkedLookup = { if (active) lookupAgain(it) },
+                                    onRetry = { if (active) runLookup() },
+                                )
+                            }
+                        }
+                    }
+                    shown.history -> pageState.SaveableStateProvider("History") {
                         HistoryPage(modifier, history, working, managingHistory, { managingHistory = it },
                             ::goBack, ::lookupAgain, model::deleteHistory, model::clearHistory)
-                    } else when (shown.page) {
-                        Page.LOOKUP -> if (shown.result) {
-                            Column(modifier.fillMaxHeight().padding(horizontal = 18.dp)) {
-                                TextButton(onClick = ::goBack) { Text(tr("← 返回", "← Back")) }
-                                Column(
-                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(lookupScroll).padding(bottom = 16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    LookupResultContent(
-                                        lookup, cards, working, model::save, model::removeSaved,
-                                        onSettings = { openAiSettings() },
-                                        onLinkedLookup = ::lookupAgain,
-                                        onRetry = { model.search(query, context) },
-                                    )
-                                }
+                    }
+                    else -> pageState.SaveableStateProvider(shown.page.name) {
+                        when (shown.page) {
+                            Page.LOOKUP ->
+                                LookupHome(
+                                    modifier.consumeWindowInsets(insets),
+                                    query, context, contextVersion, history, composerAtTop, recentExpanded,
+                                    personalSearch, model::suggest,
+                                    onMoveToTop = {
+                                        recentExpanded = false
+                                        composerAtTop = true
+                                    },
+                                    onRecentExpanded = { expanded ->
+                                        recentExpanded = expanded
+                                        composerAtTop = expanded
+                                    },
+                                    onQuery = { query = it },
+                                    onContext = { context = it },
+                                    onSearch = { candidate ->
+                                        val input = LookupInput(candidate?.text ?: query, context).normalized()
+                                        rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle))
+                                        contextVersion++
+                                        openResult(input, checkOriginalSpelling = candidate == null)
+                                    },
+                                    onCamera = {
+                                        navigationForward = true
+                                        showPhotos = true
+                                    },
+                                    onRecentLookup = ::lookupAgain,
+                                    onHistory = {
+                                        navigationForward = true
+                                        managingHistory = false
+                                        historyOpen = true
+                                    },
+                                )
+                            Page.REVIEW -> ReviewPage(modifier, cards, working, reviewSession,
+                                model::syncReviewSession, model::focusReviewCard, model::rate, ::lookupAgain,
+                                pageActive = shown == content)
+                            Page.LIBRARY -> LibraryPage(
+                                modifier, cards, working, managingLibrary, shown == content, { managingLibrary = it },
+                                model::setPaused, model::deleteCards, ::lookupAgain,
+                            ) {
+                                rememberLocation()
+                                closeResult()
+                                navigateTo(Page.LOOKUP)
                             }
-                        } else {
-                            LookupHome(
-                                modifier, query, context, contextVersion, history, composerAtTop, recentExpanded,
-                                onMoveToTop = { composerAtTop = true },
-                                onRecentExpanded = { expanded ->
-                                    recentExpanded = expanded
-                                    composerAtTop = expanded
-                                },
-                                onQuery = { query = it },
-                                onContext = { context = it },
-                                onSearch = {
-                                    val input = LookupInput(query, context).normalized()
-                                    rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle))
-                                    contextVersion++
-                                    openResult(input)
-                                },
-                                onCamera = { showPhotos = true },
-                                onRecentLookup = ::lookupAgain,
-                                onHistory = {
-                                    managingHistory = false
-                                    historyOpen = true
-                                },
-                            )
+                            Page.SETTINGS -> SettingsPage(modifier, model, openAi)
                         }
-                        Page.REVIEW -> ReviewPage(modifier, cards, working, reviewSession,
-                            model::syncReviewSession, model::focusReviewCard, model::rate, ::lookupAgain)
-                        Page.LIBRARY -> LibraryPage(
-                            modifier, cards, working, managingLibrary, { managingLibrary = it },
-                            model::setPaused, model::deleteCards, ::lookupAgain,
-                        ) {
-                            rememberLocation()
-                            closeResult()
-                            navigateTo(Page.LOOKUP)
-                        }
-                        Page.SETTINGS -> SettingsPage(modifier, model, shown.expandAiSettings)
                     }
                 }
             }
         }
     }
 
-    if (showPhotos) {
-        fun clearPhotoRequest() {
-            if (photoSubmitted) model.restoreLookup(model.photoOrigin?.lookup ?: LookupState.Idle)
-            photoSubmitted = false
-            model.photoOrigin = null
-        }
-
-        PhotoLookup(
-            sending = photoSubmitted && lookup is LookupState.Loading,
-            completed = photoSubmitted && lookup is LookupState.Ready,
-            failure = (lookup as? LookupState.Failed)?.takeIf { photoSubmitted },
-            onDismiss = { clearPhotoRequest(); showPhotos = false },
-            onComplete = {
-                model.photoOrigin?.let {
-                    rememberLocation(it.copy(query = "", context = "", lookup = LookupState.Idle))
-                }
-                (lookup as? LookupState.Ready)?.result?.input?.let { input ->
-                    query = input.text
-                    context = input.context
-                }
-                contextVersion++
-                resultOpen = true
-                photoSubmitted = false
-                model.photoOrigin = null
-                resetLookupScroll()
-                showPhotos = false
-            },
-            onClearRequest = ::clearPhotoRequest,
-            onSettings = {
-                val origin = model.photoOrigin ?: location()
-                clearPhotoRequest()
-                showPhotos = false
-                openAiSettings(origin)
-            },
-            onVision = { image ->
-                if (!photoSubmitted) model.photoOrigin = location()
-                photoSubmitted = true
-                model.searchImage(image, context)
-            },
-        )
-    }
     if (confirmExit) {
         AlertDialog(
             onDismissRequest = { confirmExit = false },
@@ -428,18 +484,27 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
 @Composable
 private fun LookupHome(
     modifier: Modifier, query: String, context: String, contextVersion: Int, history: List<HistoryEntry>,
-    atTop: Boolean, recentExpanded: Boolean, onMoveToTop: () -> Unit, onRecentExpanded: (Boolean) -> Unit,
-    onQuery: (String) -> Unit, onContext: (String) -> Unit, onSearch: () -> Unit,
+    atTop: Boolean, recentExpanded: Boolean,
+    personal: List<SearchSuggestion>, suggest: suspend (String, List<SearchSuggestion>) -> List<SearchSuggestion>,
+    onMoveToTop: () -> Unit, onRecentExpanded: (Boolean) -> Unit,
+    onQuery: (String) -> Unit, onContext: (String) -> Unit, onSearch: (SearchSuggestion?) -> Unit,
     onCamera: () -> Unit, onRecentLookup: (LookupInput) -> Unit, onHistory: () -> Unit,
 ) {
     val queryFocus = remember { FocusRequester() }
     val contextFocus = remember { FocusRequester() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val position = remember { Animatable(if (atTop) -1f else 0f) }
+    var queryFocused by remember { mutableStateOf(false) }
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showSuggestions = queryFocused && keyboardVisible && query.isNotBlank()
+    var matches by remember(showSuggestions, query) { mutableStateOf(emptyList<SearchSuggestion>()) }
+    LaunchedEffect(showSuggestions, query, personal) {
+        if (showSuggestions) matches = suggest(query, personal)
+    }
+    val position = remember { Animatable(if (atTop) -1f else -0.48f) }
     var focusAfterMotion by remember { mutableStateOf<FocusRequester?>(null) }
     LaunchedEffect(atTop, focusAfterMotion) {
-        val anchor = if (atTop) -1f else 0f
+        val anchor = if (atTop) -1f else -0.48f
         val moved = position.value != anchor
         if (moved) position.animateTo(anchor, tween(280, easing = FastOutSlowInEasing))
         if (atTop) focusAfterMotion?.let { target ->
@@ -451,15 +516,21 @@ private fun LookupHome(
     }
 
     Box(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
-        BrandHeading(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = 12.dp))
         Column(
-            Modifier.fillMaxWidth().align(BiasAlignment(0f, position.value))
-                .padding(top = 66.dp, bottom = if (atTop || recentExpanded) 12.dp else 66.dp),
+            Modifier.widthIn(max = 480.dp).fillMaxWidth().align(BiasAlignment(0f, position.value))
+                .padding(top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            AnimatedVisibility(
+                visible = !atTop,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                LookupWordmark(Modifier.padding(bottom = 10.dp))
+            }
             LookupSearchBar(
-                Modifier.widthIn(max = 480.dp).fillMaxWidth(0.90f),
+                Modifier.fillMaxWidth(),
                 query, context, atTop, contextVersion, queryFocus, contextFocus, onQuery, onContext,
                 onFocusQuery = {
                     focusAfterMotion = queryFocus
@@ -469,10 +540,15 @@ private fun LookupHome(
                     focusAfterMotion = contextFocus
                     onMoveToTop()
                 },
+                onQueryFocused = { focused ->
+                    queryFocused = focused
+                    if (focused && recentExpanded) onMoveToTop()
+                },
+                suggestions = matches,
                 onSearch = onSearch,
                 onCamera = onCamera,
             )
-            Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+            if (!showSuggestions) Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
                 RecentLookups(history, recentExpanded, onExpand = { expanded ->
                     focusAfterMotion = null
                     focus.clearFocus()
@@ -482,6 +558,23 @@ private fun LookupHome(
             }
         }
     }
+}
+
+@Composable
+private fun LookupWordmark(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        "Lexi",
+        modifier.semantics { heading() },
+        style = MaterialTheme.typography.displayLarge.copy(
+            brush = Brush.horizontalGradient(
+                listOf(colors.onPrimaryContainer, Color(0xFF217C83), Color(0xFF2C64CF)),
+            ),
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-3).sp,
+        ),
+    )
 }
 
 @Composable
@@ -495,6 +588,9 @@ internal fun SelectionWindow(
     var context by rememberSaveable { mutableStateOf("") }
     var contextVersion by rememberSaveable { mutableIntStateOf(0) }
     var submitted by rememberSaveable { mutableStateOf(false) }
+    var resultVisit by rememberSaveable { mutableIntStateOf(0) }
+    var returning by remember { mutableStateOf(false) }
+    val layoutDirection = LocalLayoutDirection.current
     val lookup by model.lookup.collectAsStateWithLifecycle()
     val cards by model.cards.collectAsStateWithLifecycle()
     val working by model.working.collectAsStateWithLifecycle()
@@ -505,6 +601,8 @@ internal fun SelectionWindow(
         query = input.text
         context = input.context
         submitted = state != LookupState.Idle
+        returning = true
+        resultVisit++
         model.restoreLookup(state)
     }
     BackHandler(enabled = previous.isNotEmpty()) {
@@ -529,6 +627,7 @@ internal fun SelectionWindow(
                 onQuery = {
                     query = it
                     if (submitted) {
+                        returning = true
                         context = ""
                         contextVersion++
                         submitted = false
@@ -540,34 +639,49 @@ internal fun SelectionWindow(
                     model.clearLookup()
                 },
                 onSearch = {
+                    if (!submitted) resultVisit++
+                    returning = false
                     submitted = true
                     model.search(query, context)
                 },
                 contextVersion = contextVersion,
             )
-            LookupResultContent(
-                lookup, cards, working,
-                onSave = model::save,
-                onRemove = model::removeSaved,
-                onSettings = onOpenApp,
-                onLinkedLookup = { input ->
-                    val destination = input.normalized()
-                    if (!lookup.readyFor(destination)) {
-                        val earlier = previous.popThrough { it.second.readyFor(destination) }
-                        if (earlier != null) {
-                            restoreLookup(earlier)
-                        } else {
-                            if (previous.size >= 20) previous.removeAt(0)
-                            previous.add(LookupInput(query, context) to lookup)
-                            query = destination.text
-                            context = destination.context
-                            submitted = true
-                            model.search(query, context)
+            val visit = resultVisit.takeIf { submitted }
+            AnimatedContent(
+                targetState = visit,
+                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                transitionSpec = { screenSlide(!returning, layoutDirection) },
+                label = "Selected text result",
+            ) { shownVisit ->
+                val active = shownVisit == visit
+                var lastLookup by remember { mutableStateOf(lookup) }
+                if (active) SideEffect { lastLookup = lookup }
+                LookupResultContent(
+                    if (active) lookup else lastLookup, cards, working || !active,
+                    onSave = model::save,
+                    onRemove = model::removeSaved,
+                    onSettings = { if (active) onOpenApp() },
+                    onLinkedLookup = { input ->
+                        val destination = input.normalized()
+                        if (active && !lookup.readyFor(destination)) {
+                            val earlier = previous.popThrough { it.second.readyFor(destination) }
+                            if (earlier != null) {
+                                restoreLookup(earlier)
+                            } else {
+                                if (previous.size >= 20) previous.removeAt(0)
+                                previous.add(LookupInput(query, context) to lookup)
+                                query = destination.text
+                                context = destination.context
+                                returning = false
+                                resultVisit++
+                                submitted = true
+                                model.search(query, context)
+                            }
                         }
-                    }
-                },
-                showIdleHint = true,
-            )
+                    },
+                    showIdleHint = true,
+                )
+            }
             notice?.let { Text(it.display(), style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -588,8 +702,15 @@ private fun BrandHeading(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PageTitle(name: String) {
-    Text(name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+internal fun PageTitle(name: String, page: Page? = null) {
+    Row(
+        Modifier.heightIn(min = 48.dp).semantics { heading() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (page != null) PageIcon(page, MaterialTheme.colorScheme.primary, Modifier.size(27.dp))
+        Text(name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+    }
 }
 
 @Composable
@@ -633,8 +754,8 @@ private fun FloatingNavigation(page: Page, reviewEnabled: Boolean, select: (Page
 }
 
 @Composable
-private fun PageIcon(page: Page, color: androidx.compose.ui.graphics.Color) {
-    Canvas(Modifier.size(22.dp)) {
+private fun PageIcon(page: Page, color: Color, modifier: Modifier = Modifier.size(22.dp)) {
+    Canvas(modifier) {
         val unit = size.width / 24f
         val stroke = Stroke(1.6f * unit)
         when (page) {

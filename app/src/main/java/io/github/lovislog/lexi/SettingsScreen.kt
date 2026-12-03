@@ -53,7 +53,7 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        PageTitle(tr("设置", "Settings"))
+        PageTitle(tr("设置", "Settings"), Page.SETTINGS)
         FoldingCard(tr("AI 接口", "AI endpoint"), initiallyExpanded = openAi) {
             config?.let { saved ->
                 val draftEndpoint = endpoint(base)

@@ -1,5 +1,6 @@
 package io.github.lovislog.lexi
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -15,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
@@ -28,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -36,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,7 +54,7 @@ internal fun ReviewPage(
 
     modifier: Modifier, cards: List<SavedCard>, working: Boolean, session: ReviewSession,
     onSync: (ReviewDay, Set<String>, List<SavedCard>) -> Unit, onFocus: (String) -> Unit,
-    onRate: (SavedCard, Rating) -> Unit, onLookup: (LookupInput) -> Unit,
+    onRate: (SavedCard, Rating) -> Unit, onLookup: (LookupInput) -> Unit, pageActive: Boolean,
 ) {
     var showDue by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -72,7 +76,9 @@ internal fun ReviewPage(
     val newDue = remember(active, remaining, now, reviewedWords) {
         buildReviewQueue(active.values.toList(), remaining, now, reviewedWords)
     }
-    LaunchedEffect(day, active.keys, newDue) { onSync(day, active.keys, newDue) }
+    LaunchedEffect(pageActive, day, active.keys, newDue) {
+        if (pageActive) onSync(day, active.keys, newDue)
+    }
 
     val eligible = active.values
     val admissible = newDue.mapTo(mutableSetOf()) { it.id }
@@ -89,7 +95,7 @@ internal fun ReviewPage(
         modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        PageTitle(tr("复习", "Review"))
+        PageTitle(tr("复习", "Review"), Page.REVIEW)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
@@ -132,12 +138,13 @@ internal fun ReviewPage(
         }
     }
 
-    cards.firstOrNull { it.id == detailId }?.let { detail ->
+    cards.firstOrNull { pageActive && it.id == detailId }?.let { detail ->
         LibraryDetail(detail, onLookup, fullExplanation = true) { detailId = null }
     }
 
-    if (showDue) LexiSheet(tr("待复习清单", "Due cards"), onDismiss = { showDue = false }) {
+    if (pageActive && showDue) LexiSheet(tr("待复习清单", "Due cards"), expandable = true, onDismiss = { showDue = false }) { close ->
         LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -146,7 +153,7 @@ internal fun ReviewPage(
                 Surface(
                     onClick = {
                         onFocus(item.id)
-                        showDue = false
+                        close()
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -290,7 +297,7 @@ private enum class LibraryFilter(val language: LibraryLanguage?, val zh: String,
 @Composable
 internal fun LibraryPage(
     modifier: Modifier, cards: List<SavedCard>, working: Boolean,
-    managing: Boolean, onManage: (Boolean) -> Unit,
+    managing: Boolean, active: Boolean, onManage: (Boolean) -> Unit,
     onPause: (List<String>, Boolean) -> Unit, onDelete: (List<String>) -> Unit,
     onLookup: (LookupInput) -> Unit, onAdd: () -> Unit,
 ) {
@@ -302,120 +309,121 @@ internal fun LibraryPage(
     var pausedOnly by rememberSaveable(managing) { mutableStateOf(false) }
     var selectedIds by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
     var confirmDelete by rememberSaveable(managing) { mutableStateOf(false) }
-    var collapsedDates by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val visible = remember(cards, filter, kind, search, managing, pausedOnly) {
-        val query = search.trim()
-        cards.filter { card ->
-            val answer = card.result.explanation
-            (!managing || !pausedOnly || card.archived) &&
-                (filter.language == null || card.result.langGroup == filter.language) &&
-                (kind == null || card.result.subType.libraryKind == kind) &&
-                (listOf(card.result.input.text, card.result.input.context, answer.answerEn, answer.meaningZh,
-                    answer.tag, answer.cefr, answer.frequency, answer.partOfSpeech,
-                    card.result.subType.zh, card.result.subType.en,
-                    card.result.langGroup.zh, card.result.langGroup.en,
-                    card.result.subType.libraryKind.label) +
-                    answer.wordAnalysis?.englishEquivalents.orEmpty().map { it.en })
-                    .any { it.contains(query, ignoreCase = true) }
+    val accordion = rememberDateAccordion()
+    val libraryScroll = rememberLazyListState()
+    val managementScroll = rememberLazyListState()
+    val direction = LocalLayoutDirection.current
+    AnimatedContent(
+        targetState = managing,
+        modifier = modifier.fillMaxHeight().clipToBounds(),
+        transitionSpec = { screenSlide(targetState, direction) },
+        label = "Vocabulary management",
+    ) { shownManaging ->
+        val visible = remember(cards, filter, kind, search, shownManaging, pausedOnly) {
+            val query = search.trim()
+            cards.filter { card ->
+                val answer = card.result.explanation
+                (!shownManaging || !pausedOnly || card.archived) &&
+                    (filter.language == null || card.result.langGroup == filter.language) &&
+                    (kind == null || card.result.subType.libraryKind == kind) &&
+                    (listOf(card.result.input.text, card.result.input.context, answer.answerEn, answer.meaningZh,
+                        answer.tag, answer.cefr, answer.frequency, answer.partOfSpeech,
+                        card.result.subType.zh, card.result.subType.en,
+                        card.result.langGroup.zh, card.result.langGroup.en,
+                        card.result.subType.libraryKind.label) +
+                        answer.wordAnalysis?.englishEquivalents.orEmpty().map { it.en })
+                        .any { it.contains(query, ignoreCase = true) }
+            }
         }
-    }
-    val selection = remember(selectedIds) { selectedIds.toSet() }
-    val selectedCards = remember(cards, selection) { cards.filter { it.id in selection } }
-    val visibleIds = remember(visible) { visible.mapTo(mutableSetOf()) { it.id } }
-    val allVisibleSelected = visibleIds.isNotEmpty() && selection.containsAll(visibleIds)
-    val pausedCount = cards.count { it.archived }
-    val groups = remember(visible) { visible.groupBy { localDay(it.savedAt) } }
+        val selection = remember(selectedIds) { selectedIds.toSet() }
+        val selectedCards = remember(cards, selection) { cards.filter { it.id in selection } }
+        val visibleIds = remember(visible) { visible.mapTo(mutableSetOf()) { it.id } }
+        val allVisibleSelected = visibleIds.isNotEmpty() && selection.containsAll(visibleIds)
+        val pausedCount = cards.count { it.archived }
+        val groups = remember(visible) { visible.groupBy { localDay(it.savedAt) } }
 
-    Column(modifier.fillMaxHeight()) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+        Column(modifier.fillMaxHeight()) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FlowRow(
-                    Modifier.padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PageTitle(tr("词库", "Library"))
-                    if (managing) Tag(tr("管理模式", "Manage mode"))
+                    FlowRow(
+                        Modifier.padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PageTitle(tr("词库", "Library"), Page.LIBRARY)
+                        if (shownManaging) Tag(tr("管理模式", "Manage mode"))
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (shownManaging) {
+                            TextButton(
+                                onClick = {
+                                    val ids = if (allVisibleSelected) selection - visibleIds else selection + visibleIds
+                                    selectedIds = ArrayList(ids)
+                                },
+                                enabled = visibleIds.isNotEmpty() && !working,
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) { Text(if (allVisibleSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all")) }
+                            Button(onClick = { onManage(false) }) { Text(tr("完成", "Done")) }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onManage(true) },
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = colors.surface.copy(alpha = 0.75f),
+                                    contentColor = colors.onSurfaceVariant,
+                                ),
+                            ) { Text(tr("管理", "Manage")) }
+                            Button(onClick = onAdd, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                Text(tr("+ 新增词句", "+ Add vocabulary"))
+                            }
+                        }
+                    }
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (managing) {
-                        TextButton(
-                            onClick = {
-                                val ids = if (allVisibleSelected) selection - visibleIds else selection + visibleIds
-                                selectedIds = ArrayList(ids)
-                            },
-                            enabled = visibleIds.isNotEmpty() && !working,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text(if (allVisibleSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all")) }
-                        Button(onClick = { onManage(false) }) { Text(tr("完成", "Done")) }
-                    } else {
-                        OutlinedButton(
-                            onClick = { onManage(true) },
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.surface.copy(alpha = 0.75f),
-                                contentColor = colors.onSurfaceVariant,
-                            ),
-                        ) { Text(tr("管理", "Manage")) }
-                        Button(onClick = onAdd, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                            Text(tr("+ 新增词句", "+ Add vocabulary"))
+                if (shownManaging) {
+                    LibraryOverview(cards, pausedCount)
+                } else {
+                    SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
+                        clearable = true)
+                }
+                LibraryFilters(filter, { filter = it }, kind, { kind = it })
+                if (shownManaging) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr("已选 ${selectedCards.size} 张 · 共 ${cards.size} 张", "${selectedCards.size} selected · ${cards.size} total"),
+                            Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ChoicePill(tr("仅看已暂停 ($pausedCount)", "Paused only ($pausedCount)"), pausedOnly) {
+                            pausedOnly = !pausedOnly
                         }
                     }
                 }
             }
-            if (managing) {
-                LibraryOverview(cards, pausedCount)
-            } else {
-                SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
-                    clearable = true)
-            }
-            LibraryFilters(filter, { filter = it }, kind, { kind = it })
-            if (managing) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("已选 ${selectedCards.size} 张 · 共 ${cards.size} 张", "${selectedCards.size} selected · ${cards.size} total"),
-                        Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ChoicePill(tr("仅看已暂停 ($pausedCount)", "Paused only ($pausedCount)"), pausedOnly) {
-                        pausedOnly = !pausedOnly
-                    }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                state = if (shownManaging) managementScroll else libraryScroll,
+            ) {
+                if (visible.isEmpty()) item {
+                    Text(if (cards.isEmpty()) tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here.")
+                        else tr("当前筛选下暂无词句", "No cards match these filters"),
+                        style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
-            }
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (visible.isEmpty()) item {
-                Text(if (cards.isEmpty()) tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here.")
-                    else tr("当前筛选下暂无词句", "No cards match these filters"),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
-            groups.forEach { (day, entries) ->
-                val dayKey = day.toString()
-                val expanded = dayKey !in collapsedDates
-                item(key = "library-$dayKey") {
-                    DateGroupHeading(day, entries.size, expanded = expanded) {
-                        collapsedDates = ArrayList(if (expanded) collapsedDates + dayKey else collapsedDates - dayKey)
-                    }
-                }
-                if (expanded) {
-                    items(entries, key = SavedCard::id) { card ->
-                        LibraryRow(card, checked = if (managing) card.id in selection else null, enabled = !managing || !working) {
-                            if (managing) {
+                groups.forEach { (day, entries) ->
+                    dateGroup(day, entries, accordion, 10.dp, SavedCard::id) { card ->
+                        LibraryRow(card, checked = if (shownManaging) card.id in selection else null, enabled = !shownManaging || !working) {
+                            if (shownManaging) {
                                 val ids = if (card.id in selection) selection - card.id else selection + card.id
                                 selectedIds = ArrayList(ids)
                             } else {
@@ -425,48 +433,48 @@ internal fun LibraryPage(
                     }
                 }
             }
-        }
-        if (managing) FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
-            Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(
-                    onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("暂停复习", "Pause")) }
-                FilledTonalButton(
-                    onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("恢复复习", "Resume")) }
-                FilledTonalButton(
-                    onClick = { confirmDelete = true },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.isNotEmpty(),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("删除", "Delete")) }
+            if (shownManaging) FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
+                Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilledTonalButton(
+                        onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
+                        modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text(tr("暂停复习", "Pause")) }
+                    FilledTonalButton(
+                        onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
+                        modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text(tr("恢复复习", "Resume")) }
+                    FilledTonalButton(
+                        onClick = { confirmDelete = true },
+                        modifier = Modifier.weight(1f), enabled = !working && selectedCards.isNotEmpty(),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 2.dp),
+                    ) { Text(tr("删除", "Delete")) }
+                }
             }
         }
+        cards.firstOrNull { active && !shownManaging && it.id == detailId }?.let { card ->
+            key(card.id) { LibraryDetail(card, onLookup) { detailId = null } }
+        }
+        if (active && shownManaging && confirmDelete) AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(tr("删除选中的卡片？", "Delete selected cards?")) },
+            text = { Text(tr("确定删除选中的 ${selectedCards.size} 张复习卡？这些卡片的学习进度将一并删除。",
+                "Delete ${selectedCards.size} selected cards and their review progress?")) },
+            confirmButton = {
+                TextButton(enabled = !working && selectedCards.isNotEmpty(), onClick = {
+                    onDelete(selectedCards.map { it.id })
+                    selectedIds = arrayListOf()
+                    confirmDelete = false
+                }) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("取消", "Cancel")) } },
+        )
     }
-    cards.firstOrNull { it.id == detailId }?.let { card ->
-        key(card.id) { LibraryDetail(card, onLookup) { detailId = null } }
-    }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text(tr("删除选中的卡片？", "Delete selected cards?")) },
-        text = { Text(tr("确定删除选中的 ${selectedCards.size} 张复习卡？这些卡片的学习进度将一并删除。",
-            "Delete ${selectedCards.size} selected cards and their review progress?")) },
-        confirmButton = {
-            TextButton(enabled = !working && selectedCards.isNotEmpty(), onClick = {
-                onDelete(selectedCards.map { it.id })
-                selectedIds = arrayListOf()
-                confirmDelete = false
-            }) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("取消", "Cancel")) } },
-    )
 }
 
 private val LibrarySubType.libraryKind: ContentKind

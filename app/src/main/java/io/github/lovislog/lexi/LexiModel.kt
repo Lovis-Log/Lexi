@@ -5,17 +5,25 @@ import android.net.Uri
 import androidx.compose.runtime.mutableStateListOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal sealed interface LookupState {
     data object Idle : LookupState
     data object Loading : LookupState
+    data object ChooseSpelling : LookupState
     data class Ready(val result: LookupResult) : LookupState
     data class Failed(val message: LocalizedText, val opensSettings: Boolean) : LookupState
 }
@@ -45,6 +53,8 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
 
     private val mutableLookup = MutableStateFlow<LookupState>(LookupState.Idle)
     val lookup = mutableLookup.asStateFlow()
+    private val mutableSpelling = MutableStateFlow<SearchSpelling?>(null)
+    val spelling = mutableSpelling.asStateFlow()
     private val mutableProvider = MutableStateFlow<ProviderInfo?>(null)
     val provider = mutableProvider.asStateFlow()
     private val mutableProviderSecret = MutableStateFlow("")
@@ -62,6 +72,20 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     val cards = repository.cards.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val history = repository.history.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val personalSearch = combine(history, cards, ::searchPersonalEntries).flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val searchDictionary = viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+        try {
+            SearchDictionary.read(application.assets.open("search-lexicon.tsv").bufferedReader())
+        } catch (_: IOException) {
+            SearchDictionary(emptyList())
+        }
+    }
+
+    fun preloadSearchDictionary() { searchDictionary.start() }
+
+    suspend fun suggest(text: String, personal: List<SearchSuggestion>): List<SearchSuggestion> =
+        withContext(Dispatchers.Default) { searchDictionary.await().suggestions(text, personal) }
 
     fun deleteHistory(ids: List<String>) = action { repository.deleteHistory(ids) }
     fun clearHistory() = action { repository.clearHistory() }
@@ -80,16 +104,38 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableProviderForm.value = mutableProviderForm.value.copy(showPicker = visible)
     }
 
-    fun search(text: String, context: String) = performLookup { repository.lookup(LookupInput(text, context)) }
+    fun search(text: String, context: String) = performLookup {
+        LookupState.Ready(repository.lookup(LookupInput(text, context)))
+    }
 
-    fun searchImage(base64Jpeg: String, context: String) = performLookup { repository.lookupImage(base64Jpeg, context) }
+    fun searchFromHome(input: LookupInput) = performLookup {
+        val hint = input.localSpellingKey()?.let { key ->
+            withContext(Dispatchers.Default) {
+                val saved = cards.value.any {
+                    it.result.input.text.searchKey() == key && it.result.explanation.answerEn.searchKey() == key
+                }
+                if (saved) null else searchDictionary.await().spelling(input)
+            }
+        }
+        mutableSpelling.value = hint
+        if (hint != null && !hint.automatic) {
+            LookupState.ChooseSpelling
+        } else {
+            LookupState.Ready(repository.lookup(hint?.corrected ?: input))
+        }
+    }
 
-    private fun performLookup(request: suspend () -> LookupResult) {
+    fun searchImage(base64Jpeg: String, context: String) = performLookup {
+        LookupState.Ready(repository.lookupImage(base64Jpeg, context))
+    }
+
+    private fun performLookup(request: suspend () -> LookupState) {
         lookupJob?.cancel()
+        mutableSpelling.value = null
         mutableLookup.value = LookupState.Loading
         lookupJob = viewModelScope.launch {
             mutableLookup.value = try {
-                LookupState.Ready(request())
+                request()
             } catch (failure: Exception) {
                 LookupState.Failed(explain(failure), (failure as? LookupFailure)?.opensSettings == true)
             }
@@ -98,8 +144,9 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
 
     fun clearLookup() = restoreLookup(LookupState.Idle)
 
-    fun restoreLookup(state: LookupState) {
+    fun restoreLookup(state: LookupState, spelling: SearchSpelling? = null) {
         lookupJob?.cancel()
+        mutableSpelling.value = spelling
         mutableLookup.value = state.takeUnless { it is LookupState.Loading } ?: LookupState.Idle
     }
 

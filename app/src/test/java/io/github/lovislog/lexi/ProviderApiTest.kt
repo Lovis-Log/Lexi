@@ -320,6 +320,47 @@ class ProviderApiTest {
         assertTrue(answer.isValid())
     }
 
+    @Test
+    fun sentenceSpellingIsOptionalAndKeepsTheAiAnalysisAndOriginal() = runBlocking {
+        val sentence = "I definately agree."
+        val response = """{
+            "query_type":"en_sentence",
+            "source_en":"$sentence",
+            "natural_translation_zh":"我完全赞成。",
+            "typos":[{"original":"definately","suggestion":"definitely","reason":"拼写错误"},
+                {"original":"not in source","suggestion":"missing","reason":"无效"},
+                {"original":"agree","suggestion":"agree","reason":"没有变化"}]
+        }"""
+        val server = ProviderFixture(200 to reply(response))
+        val input = LookupInput(sentence)
+        val result = savedRoundTrip(LookupResult(input, server.service.explain(input, Config)))
+        assertEquals(SentenceTypo("definately", "definitely", "拼写错误"), result.explanation.englishSentence!!.typos.single())
+        assertEquals(sentence, result.explanation.answerEn)
+        assertEquals("我完全赞成。", result.explanation.meaningZh)
+        assertTrue(server.requests.single().body.contains("typos"))
+        assertTrue(LookupInput("They argued but soon made up.").decodeAnalysis(EnglishSentence).englishSentence!!.typos.isEmpty())
+    }
+
+    @Test
+    fun sentenceSpellingAcceptsContextualTyposAndFiltersColloquialForms() = runBlocking {
+        val sentence = "I'm gonna fill out this from."
+        val answer = accepted(sentence, """{
+            "query_type":"en_sentence","source_en":"$sentence","natural_translation_zh":"我打算填这张表。",
+            "tone_and_scene":"gonna 是口语表达。",
+            "typos":[{"original":"gonna","suggestion":"going to","reason":"口语"},
+                {"original":"from","suggestion":"form","reason":"此处应为表格"}]
+        }""")
+        assertEquals(listOf(SentenceTypo("from", "form", "此处应为表格")), answer.explanation.englishSentence!!.typos)
+    }
+
+    @Test
+    fun anExplicitNoMatchDoesNotRetryOrInventAnAiDefinition() = runBlocking {
+        val server = ProviderFixture(200 to reply("""{"error":"no_match"}"""))
+        val failure = runCatching { server.service.explain(LookupInput("xkzqxx"), Config) }.exceptionOrNull()
+        assertTrue(failure is LookupFailure && failure.english.contains("No match"))
+        assertEquals(1, server.requests.size)
+    }
+
     private suspend fun accepted(text: String, answer: String): LookupResult {
         val server = ProviderFixture(200 to reply(answer))
         val input = LookupInput(text)

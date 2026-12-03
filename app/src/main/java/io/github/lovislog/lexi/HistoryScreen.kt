@@ -1,10 +1,16 @@
 package io.github.lovislog.lexi
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -16,18 +22,25 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun RecentLookups(
@@ -70,7 +83,7 @@ internal fun HistoryPage(
     var selectedIds by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
     var confirmDelete by rememberSaveable(managing) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(managing) { mutableStateOf(false) }
-    var collapsedDates by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
+    val accordion = rememberDateAccordion()
     val selected = remember(selectedIds) { selectedIds.toSet() }
     val visible = remember(history, search) {
         val query = search.trim()
@@ -79,83 +92,88 @@ internal fun HistoryPage(
                 meaning.contains(query, ignoreCase = true)
         }
     }
-    val groups = remember(visible, managing) {
-        if (managing) visible.groupBy { localDay(it.row.viewedAt) } else mapOf(null to visible)
-    }
-    val listState = key(managing) { rememberLazyListState() }
-    Column(modifier.fillMaxHeight()) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(top = 8.dp, bottom = 10.dp)) {
-            TextButton(onClick = onBack) {
-                Text(if (managing) tr("← 返回历史记录", "← Back to history") else tr("← 返回查词", "← Back to lookup"))
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.weight(1f)) { PageTitle(tr("历史记录", "Lookup history")) }
-                OutlinedButton(onClick = { onManage(!managing) }, enabled = managing || history.isNotEmpty()) {
-                    Text(if (managing) tr("完成", "Done") else tr("管理", "Manage"))
+    val groups = remember(visible) { visible.groupBy { localDay(it.row.viewedAt) } }
+    val historyScroll = rememberLazyListState()
+    val managementScroll = rememberLazyListState()
+    val direction = LocalLayoutDirection.current
+    AnimatedContent(
+        targetState = managing,
+        modifier = modifier.fillMaxHeight().clipToBounds(),
+        transitionSpec = { screenSlide(targetState, direction) },
+        label = "History management",
+    ) { shownManaging ->
+        val listState = if (shownManaging) managementScroll else historyScroll
+        val gap = 8.dp
+        Column(modifier.fillMaxHeight()) {
+            Column(Modifier.padding(horizontal = 18.dp).padding(top = 8.dp, bottom = 10.dp)) {
+                TextButton(onClick = onBack) {
+                    Text(if (shownManaging) tr("← 返回历史记录", "← Back to history") else tr("← 返回查词", "← Back to lookup"))
                 }
-            }
-            SearchField(search, { search = it }, tr("搜索历史记录", "Search history"), clearable = true)
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            state = listState,
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 15.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (visible.isEmpty()) item {
-                Text(if (history.isEmpty()) tr("暂无查询记录", "No lookup history")
-                    else tr("没有匹配的记录", "No matching lookups"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            groups.forEach { (day, entries) ->
-                if (day != null) {
-                    val dayKey = day.toString()
-                    val expanded = dayKey !in collapsedDates
-                    item(key = "history-$dayKey") {
-                        DateGroupHeading(day, entries.size, expanded = expanded) {
-                            collapsedDates = ArrayList(if (expanded) collapsedDates + dayKey else collapsedDates - dayKey)
-                        }
-                    }
-                    if (!expanded) return@forEach
-                }
-                items(entries, key = { it.row.id }) { entry ->
-                    val id = entry.row.id
-                    val checked = id in selected
-                    val interaction = if (managing) {
-                        Modifier.toggleable(checked, enabled = !working, role = Role.Checkbox) {
-                            selectedIds = ArrayList(if (checked) selected - id else selected + id)
-                        }
-                    } else {
-                        Modifier.clickable { onOpen(entry.row.input) }
-                    }
-                    FrostedCard(Modifier.fillMaxWidth(), radius = 18) {
-                        Row(
-                            Modifier.fillMaxWidth().then(interaction).padding(horizontal = 14.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (managing) Checkbox(checked, onCheckedChange = null, enabled = !working)
-                            HistoryEntryText(entry, Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        }
-        if (managing) {
-            FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
                 Row(
-                    Modifier.fillMaxWidth().padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty() && !working) {
-                        Text(tr("清空全部", "Clear all"))
+                    Box(Modifier.weight(1f)) { PageTitle(tr("历史记录", "Lookup history")) }
+                    OutlinedButton(onClick = { onManage(!managing) }, enabled = managing || history.isNotEmpty()) {
+                        Text(if (shownManaging) tr("完成", "Done") else tr("管理", "Manage"))
                     }
-                    FilledTonalButton(onClick = { confirmDelete = true }, enabled = selected.isNotEmpty() && !working) {
-                        Text(tr("删除所选 (${selected.size})", "Delete selected (${selected.size})"))
+                }
+                SearchField(search, { search = it }, tr("搜索历史记录", "Search history"), clearable = true)
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                state = listState,
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 15.dp),
+            ) {
+                if (visible.isEmpty()) item {
+                    Text(if (history.isEmpty()) tr("暂无查询记录", "No lookup history")
+                        else tr("没有匹配的记录", "No matching lookups"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val row: @Composable (HistoryEntry) -> Unit = { entry ->
+                        val id = entry.row.id
+                        val checked = id in selected
+                        val interaction = if (shownManaging) {
+                            Modifier.toggleable(checked, enabled = !working, role = Role.Checkbox) {
+                                selectedIds = ArrayList(if (checked) selected - id else selected + id)
+                            }
+                        } else {
+                            Modifier.clickable { onOpen(entry.row.input) }
+                        }
+                        FrostedCard(Modifier.fillMaxWidth(), radius = 18) {
+                            Row(
+                                Modifier.fillMaxWidth().then(interaction).padding(horizontal = 14.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (shownManaging) Checkbox(checked, onCheckedChange = null, enabled = !working)
+                                HistoryEntryText(entry, Modifier.weight(1f))
+                            }
+                        }
+                }
+                if (shownManaging) {
+                    groups.forEach { (day, entries) ->
+                        dateGroup(day, entries, accordion, gap, { it.row.id }, row)
+                    }
+                } else {
+                    items(visible, key = { it.row.id }) { entry ->
+                        Box(Modifier.padding(bottom = gap)) { row(entry) }
+                    }
+                }
+            }
+            if (shownManaging) {
+                FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty() && !working) {
+                            Text(tr("清空全部", "Clear all"))
+                        }
+                        FilledTonalButton(onClick = { confirmDelete = true }, enabled = selected.isNotEmpty() && !working) {
+                            Text(tr("删除所选 (${selected.size})", "Delete selected (${selected.size})"))
+                        }
                     }
                 }
             }
@@ -194,6 +212,57 @@ private fun HistoryEntryText(entry: HistoryEntry, modifier: Modifier, titleLines
 }
 
 internal fun localDay(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
+
+internal class DateAccordion(
+    private val collapsed: MutableState<ArrayList<String>>,
+    private val scope: CoroutineScope,
+) {
+    private val progress = mutableStateMapOf<LocalDate, Animatable<Float, AnimationVector1D>>()
+
+    fun isExpanded(day: LocalDate) = day.toString() !in collapsed.value
+    fun hasRows(day: LocalDate) = isExpanded(day) || day in progress
+    fun fraction(day: LocalDate) = progress[day]?.value ?: if (isExpanded(day)) 1f else 0f
+
+    fun toggle(day: LocalDate) {
+        val key = day.toString()
+        val expand = !isExpanded(day)
+        val animation = progress.getOrPut(day) { Animatable(if (expand) 0f else 1f) }
+        collapsed.value = ArrayList(if (expand) collapsed.value - key else collapsed.value + key)
+        scope.launch {
+            animation.animateTo(if (expand) 1f else 0f, tween(240, easing = FastOutSlowInEasing))
+            progress.remove(day)
+        }
+    }
+}
+
+@Composable
+internal fun rememberDateAccordion(): DateAccordion {
+    val collapsed = rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val scope = rememberCoroutineScope()
+    return remember { DateAccordion(collapsed, scope) }
+}
+
+internal fun <T> LazyListScope.dateGroup(
+    day: LocalDate,
+    entries: List<T>,
+    accordion: DateAccordion,
+    gap: Dp,
+    key: (T) -> String,
+    row: @Composable (T) -> Unit,
+) {
+    item(key = "date-$day") {
+        Box(Modifier.padding(bottom = gap)) {
+            DateGroupHeading(day, entries.size, expanded = accordion.isExpanded(day)) { accordion.toggle(day) }
+        }
+    }
+    if (accordion.hasRows(day)) items(entries, key = key) { entry ->
+        Box(Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+            val child = measurable.measure(constraints)
+            val height = (child.height * accordion.fraction(day)).roundToInt()
+            layout(child.width, height) { child.placeRelative(0, 0) }
+        }.padding(bottom = gap)) { row(entry) }
+    }
+}
 
 @Composable
 internal fun DateGroupHeading(

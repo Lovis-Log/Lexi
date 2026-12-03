@@ -1,12 +1,41 @@
 package io.github.lovislog.lexi
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+private const val RepositoryUrl = "https://github.com/Lovis-Log/Lexi"
+private const val FeedbackEmail = "aspiration653@gmail.com"
 
 @Composable
 internal fun AboutLexi() {
+    CopyableContact(
+        tr("项目仓库", "GitHub repository"), RepositoryUrl,
+        tr("复制仓库地址", "Copy repository URL"),
+    )
+    CopyableContact(
+        tr("反馈与建议", "Feedback and suggestions"), FeedbackEmail,
+        tr("复制反馈邮箱", "Copy feedback email"),
+        tr("有任何反馈或建议，欢迎发邮件联系我。", "Email me with feedback or suggestions."),
+    )
     Note(tr("查词和翻译", "Lookup and translation"),
-        tr("输入词句后，点放大镜或键盘的搜索键打开结果页。英文单词的常用释义显示在音标下方。点右侧「＋ → 补充上下文」可添加原句、场景或对象。点击结果中的虚下划线或同境表达可继续查词。查词首页的「最近查询」可打开最近 6 条记录。",
-            "Enter a word or expression and tap the magnifier or the keyboard’s Search key. Common meanings for English words appear below the pronunciation. Tap + → Add context to include the source sentence, situation, or audience. Tap an underlined or related expression to look it up. Recent lookups shows the six latest entries."))
+        tr("输入文字后会出现本地候选。点候选正文直接查词，点右侧箭头填入搜索框。也可点放大镜或键盘的搜索键提交输入。英文单词和短语的常用释义显示在音标下方。点「＋ → 补充上下文」可添加原句、场景或对象。点击结果中的虚下划线或同境表达可继续查词。空输入时可手动展开「最近查询」。",
+            "Suggestions appear as you type. Tap a suggestion to look it up, or tap its arrow to fill the search box. The magnifier or keyboard Search key submits your text. Common meanings for English words and phrases appear below the pronunciation. Use + → Add context to include the source sentence, situation, or audience. Tap an underlined or related expression to look it up. Expand Recent lookups to see your history."))
     Note(tr("照片查词", "Photo lookup"),
         tr("点搜索框右侧「＋ → 拍照或从相册识字」，选取图片后框出目标文字。点「用 AI 识图」会提交框内图像。照片和文字查词共用「AI 接口」中配置的模型，识图需要模型支持图片输入。",
             "Tap + → Read text from a photo, choose or take a photo, and select the text area. Tap Analyze with AI to submit the crop. Text and photo lookups use the same model in AI endpoint settings. Photo lookup requires a model that accepts images."))
@@ -25,4 +54,28 @@ internal fun AboutLexi() {
     Note(tr("本机数据与备份", "Local data and backups"),
         tr("词库、复习记录和查询历史保存在本机，API Key 由 Android Keystore 保护。新查询的文字、语境和主动提交的框选图会发送给所配置的接口。设置中可导出备份 JSON 或可打印 PDF。",
             "Your library, review progress, and history are stored on this device, and Android Keystore protects the API key. New queries, context, and image crops you submit go to the configured endpoint. Export a JSON backup or a printable PDF in Settings."))
+}
+
+@Composable
+private fun CopyableContact(title: String, value: String, copyLabel: String, description: String? = null) {
+    val context = LocalContext.current
+    val copied = tr("已复制", "Copied")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionTitle(title)
+        if (description != null) Text(description, style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(
+                onClick = {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(title, value))
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier.semantics { contentDescription = copyLabel },
+            ) {
+                Text(tr("复制", "Copy"))
+            }
+        }
+    }
 }

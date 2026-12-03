@@ -1,0 +1,226 @@
+package io.github.lovislog.lexi
+
+import java.io.BufferedReader
+import java.util.Locale
+import kotlin.math.abs
+
+internal data class SearchSuggestion(val text: String, val gloss: String = "") {
+    val key = text.searchKey()
+}
+
+internal data class SearchSpelling(
+    val original: LookupInput,
+    val alternatives: List<String>,
+    val automatic: Boolean,
+) {
+    val corrected: LookupInput?
+        get() = if (automatic) original.copy(text = alternatives.first()) else null
+}
+
+internal data class SearchWord(val text: String, val gloss: String, val rank: Int)
+
+internal class SearchDictionary(entries: List<SearchWord>) {
+    private val words = entries.sortedWith(compareBy(SearchWord::rank, SearchWord::text))
+    private val byText = words.associateBy(SearchWord::text)
+    private val phrasesJoined = words.filter { ' ' in it.text }.groupBy { it.text.replace(" ", "") }
+    private val prefixes = TrieNode()
+    private val deletes = HashMap<String, MutableList<SearchWord>>()
+
+    init {
+        words.forEach { word ->
+            var node = prefixes
+            word.text.forEach { ch ->
+                node = node.children.getOrPut(ch, ::TrieNode)
+                if (node.best.size < MaxSuggestions) node.best.add(word)
+            }
+            val prefix = word.text.take(SymSpellPrefix)
+            deletionKeys(prefix, MaxDistance).forEach { key ->
+                deletes.getOrPut(key, ::ArrayList).add(word)
+            }
+        }
+    }
+
+    fun suggestions(typed: String, personal: List<SearchSuggestion>): List<SearchSuggestion> {
+        val query = typed.searchKey()
+        if (query.isEmpty() || !SearchText.matches(query)) return emptyList()
+        val candidates = LinkedHashMap<String, SearchSuggestion>()
+        personal.asSequence()
+            .filter { it.key.startsWith(query) }
+            .distinctBy(SearchSuggestion::key)
+            .take(MaxSuggestions)
+            .forEach { candidates[it.key] = it }
+
+        fun add(words: List<SearchWord>) {
+            for (word in words) {
+                if (candidates.size == MaxSuggestions) break
+                candidates.putIfAbsent(word.text, SearchSuggestion(word.text, word.gloss))
+            }
+        }
+
+        add(listOfNotNull(byText[query]))
+        add(prefixMatches(query))
+        if (candidates.size < PrefixOnlyCount && query.length >= 2) {
+            add(joinedMatches(query))
+            if (!knows(query)) {
+                add(fuzzyMatches(query).map(SpellingMatch::word))
+                if (candidates.size < PrefixOnlyCount) {
+                    stems(query).forEach { add(prefixMatches(it)) }
+                }
+            }
+        }
+        return candidates.values.toList()
+    }
+
+    fun spelling(input: LookupInput): SearchSpelling? {
+        val query = input.localSpellingKey() ?: return null
+        if (knows(query)) return null
+
+        val joined = joinedMatches(query)
+        if (joined.size == 1) return SearchSpelling(input, listOf(joined.single().text), automatic = true)
+        if (joined.size > 1) return SearchSpelling(input, joined.take(3).map(SearchWord::text), automatic = false)
+
+        val tokens = query.split(' ')
+        if (tokens.all(::knows)) return null
+        val matches = fuzzyMatches(query).filter { match ->
+            val corrected = match.word.text.split(' ')
+            corrected.size == tokens.size && tokens.indices.all { i -> tokens[i] == corrected[i] || !knows(tokens[i]) }
+        }
+        val best = matches.firstOrNull() ?: return null
+        val comparable = matches.takeWhile { it.distance == best.distance }.filter { it.word.rank <= CommonRank }
+        val automatic = comparable.size == 1 && best.word == comparable.single().word &&
+            query.length >= if (best.distance == 1) 4 else 8
+        if (automatic) return SearchSpelling(input, listOf(best.word.text), automatic = true)
+        val alternatives = matches.takeWhile { it.distance <= best.distance + 1 }.take(3)
+        return alternatives.takeIf { it.size >= 2 }?.let {
+            SearchSpelling(input, it.map { match -> match.word.text }, automatic = false)
+        }
+    }
+
+    private fun knows(text: String): Boolean =
+        text in byText || text in ProtectedColloquialisms || stems(text).any { it in byText }
+
+    private fun prefixMatches(text: String): List<SearchWord> {
+        var node = prefixes
+        text.forEach { ch -> node = node.children[ch] ?: return emptyList() }
+        return node.best
+    }
+
+    private fun joinedMatches(query: String): List<SearchWord> =
+        if (' ' in query) emptyList() else phrasesJoined[query].orEmpty()
+
+    private fun fuzzyMatches(query: String): List<SpellingMatch> {
+        if (query.length !in 2..MaxSpellingLength) return emptyList()
+        val limit = if (query.length <= 4) 1 else MaxDistance
+        val seen = HashSet<String>()
+        val matches = ArrayList<SpellingMatch>()
+        val distance = EditDistance(query, limit)
+        for (key in deletionKeys(query.take(SymSpellPrefix), limit)) {
+            for (word in deletes[key].orEmpty()) {
+                if (abs(word.text.length - query.length) > limit || !seen.add(word.text)) continue
+                val edits = distance.to(word.text)
+                if (edits <= limit) matches.add(SpellingMatch(word, edits))
+            }
+        }
+        return matches.sortedWith(compareBy({ it.distance }, { it.word.rank }, { it.word.text }))
+    }
+
+    private class TrieNode {
+        val children: MutableMap<Char, TrieNode> = HashMap()
+        val best = ArrayList<SearchWord>(2)
+    }
+
+    private data class SpellingMatch(val word: SearchWord, val distance: Int)
+
+    companion object {
+        fun read(reader: BufferedReader): SearchDictionary = SearchDictionary(reader.useLines { lines ->
+            lines.mapNotNull { line ->
+                val parts = line.split('\t', limit = 3)
+                val rank = parts.firstOrNull()?.toIntOrNull()
+                if (rank == null || parts.size < 2) null else SearchWord(parts[1], parts.getOrElse(2) { "" }, rank)
+            }.toList()
+        })
+    }
+}
+
+internal fun searchPersonalEntries(
+    history: List<HistoryEntry>,
+    cards: List<SavedCard>,
+): List<SearchSuggestion> {
+    val entries = history.asSequence().map { SearchSuggestion(it.row.text, briefGloss(it.meaning)) } +
+        cards.asSequence().map { SearchSuggestion(it.result.input.text, briefGloss(it.result.listMeaning)) }
+    return entries.filter { SearchText.matches(it.key) }.distinctBy(SearchSuggestion::key).toList()
+}
+
+private fun briefGloss(text: String): String = text.lineSequence().firstOrNull().orEmpty()
+    .replace(Spaces, " ").trim().take(36)
+
+internal val ProtectedColloquialisms = setOf(
+    "ain't", "coulda", "dunno", "gimme", "gonna", "gotta", "imma", "kinda", "lemme", "lotta",
+    "nah", "nope", "outta", "shoulda", "sorta", "tbh", "tho", "thru", "wanna", "whatcha", "woulda", "y'all", "yep",
+)
+
+internal fun String.searchKey(): String = trim().replace('’', '\'').lowercase(Locale.ROOT).replace(Spaces, " ")
+
+internal fun LookupInput.localSpellingKey(): String? = text.searchKey().takeIf { key ->
+    key.length in 2..MaxSpellingLength && SearchText.matches(key) && key.count { it == ' ' } < 3 &&
+        text.none(Char::isUpperCase) && format != LookupFormat.ENGLISH_SENTENCE
+}
+
+private fun stems(text: String): List<String> {
+    if (' ' in text || text.length < 4) return emptyList()
+    return when {
+        text.endsWith("ies") && text.length >= 5 -> listOf(text.dropLast(3) + "y")
+        text.endsWith("ing") && text.length >= 6 -> stemVariants(text.dropLast(3))
+        text.endsWith("ed") && text.length >= 5 -> stemVariants(text.dropLast(2))
+        text.endsWith("es") && text.length >= 5 -> listOf(text.dropLast(1), text.dropLast(2))
+        text.endsWith("s") && !text.endsWith("ss") -> listOf(text.dropLast(1))
+        else -> emptyList()
+    }
+}
+
+private fun stemVariants(base: String): List<String> =
+    if (base.length >= 3 && base.last() == base[base.lastIndex - 1]) {
+        listOf(base, base + "e", base.dropLast(1))
+    } else {
+        listOf(base, base + "e")
+    }
+
+private fun deletionKeys(text: String, distance: Int): Set<String> {
+    val keys = LinkedHashSet<String>()
+    fun add(value: String, remaining: Int) {
+        if (!keys.add(value) || remaining == 0 || value.length < 2) return
+        for (index in value.indices) add(value.removeRange(index, index + 1), remaining - 1)
+    }
+    add(text, distance)
+    return keys
+}
+
+private class EditDistance(private val source: String, private val limit: Int) {
+    private val rows = Array(3) { IntArray(source.length + limit + 1) }
+
+    fun to(target: String): Int {
+        for (j in 0..target.length) rows[0][j] = j
+        for (i in 1..source.length) {
+            val row = rows[i % 3]
+            val previous = rows[(i - 1) % 3]
+            row[0] = i
+            for (j in 1..target.length) {
+                val cost = if (source[i - 1] == target[j - 1]) 0 else 1
+                row[j] = minOf(row[j - 1] + 1, previous[j] + 1, previous[j - 1] + cost)
+                if (i > 1 && j > 1 && source[i - 1] == target[j - 2] && source[i - 2] == target[j - 1]) {
+                    row[j] = minOf(row[j], rows[(i - 2) % 3][j - 2] + 1)
+                }
+            }
+        }
+        return rows[source.length % 3][target.length]
+    }
+}
+
+private val Spaces = Regex("\\s+")
+private val SearchText = Regex("[a-z][a-z' -]*")
+private const val MaxSuggestions = 6
+private const val PrefixOnlyCount = 4
+private const val SymSpellPrefix = 7
+private const val MaxDistance = 2
+private const val MaxSpellingLength = 48
+private const val CommonRank = 12_000

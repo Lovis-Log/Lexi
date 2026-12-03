@@ -7,9 +7,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -19,6 +21,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -29,11 +32,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -52,6 +54,7 @@ private val PhotoCropSaver = listSaver<Rect, Float>(
 
 @Composable
 internal fun PhotoLookup(
+    active: Boolean,
     sending: Boolean,
     completed: Boolean,
     failure: LookupState.Failed?,
@@ -116,24 +119,32 @@ internal fun PhotoLookup(
         }
     }
 
-    Dialog(onDismissRequest = ::back, properties = DialogProperties(
-        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false,
-    )) {
+    BackHandler(enabled = active, onBack = ::back)
+    val layoutDirection = LocalLayoutDirection.current
+    AnimatedContent(
+        targetState = selectedUri != null,
+        modifier = Modifier.fillMaxSize().clipToBounds(),
+        transitionSpec = { screenSlide(targetState, layoutDirection) },
+        label = "Photo lookup stage",
+    ) { cropping ->
+        val currentStage = cropping == (selectedUri != null)
+        var lastPhoto by remember { mutableStateOf(photo) }
+        if (currentStage) SideEffect { lastPhoto = photo }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back, enabled = !preparing) { Text(tr("‹ 返回", "‹ Back")) }
+                    TextButton(onClick = ::back, enabled = active && currentStage && !preparing) { Text(tr("‹ 返回", "‹ Back")) }
                     Text(
-                        if (selectedUri == null) tr("照片查词", "Photo lookup") else tr("框选要查的文字", "Select text"),
+                        if (cropping) tr("框选要查的文字", "Select text") else tr("照片查词", "Photo lookup"),
                         style = MaterialTheme.typography.titleLarge,
                     )
                 }
 
-                val bitmap = photo
+                val bitmap = if (currentStage) photo else lastPhoto
                 when {
-                    bitmap != null -> {
+                    cropping && bitmap != null -> {
                         CropPhoto(remember(bitmap) { bitmap.asImageBitmap() }, crop, { crop = it },
-                            Modifier.weight(1f).fillMaxWidth(), enabled = !sending && !preparing)
+                            Modifier.weight(1f).fillMaxWidth(), enabled = active && currentStage && !sending && !preparing)
                         Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Text(tr("拖动选框移动，拖动四角调整大小。框内图片将发送给当前 AI 接口。",
@@ -149,7 +160,7 @@ internal fun PhotoLookup(
                                 }) { Text(tr("打开 AI 设置", "Open AI settings")) }
                             }
                             Button(
-                                enabled = !sending && !preparing,
+                                enabled = active && currentStage && !sending && !preparing,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     val selection = crop
@@ -176,13 +187,13 @@ internal fun PhotoLookup(
                             ) { Text(if (sending) tr("正在识图…", "Analyzing…") else tr("用 AI 识图", "Analyze with AI")) }
                         }
                     }
-                    selectedUri != null -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    cropping -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         if (error == null) CircularProgressIndicator()
                         else error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
                     }
                     else -> Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = active && currentStage, onClick = {
                             try {
                                 val folder = File(context.cacheDir, "lookup-camera").apply { mkdirs() }
                                 val file = File.createTempFile("capture-", ".jpg", folder)
@@ -194,7 +205,7 @@ internal fun PhotoLookup(
                                 error = LocalizedText("无法打开相机，可以改用相册。", "Could not open the camera. You can use your photo library.")
                             }
                         }) { Text(tr("拍照", "Take photo")) }
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = active && currentStage, onClick = {
                             gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }) { Text(tr("从相册选择", "Choose photo")) }
                     }
@@ -202,8 +213,8 @@ internal fun PhotoLookup(
             }
         }
     }
-    LaunchedEffect(completed) {
-        if (completed) {
+    LaunchedEffect(active, completed) {
+        if (active && completed) {
             cameraFile?.let { File(it).delete() }
             onComplete()
         }

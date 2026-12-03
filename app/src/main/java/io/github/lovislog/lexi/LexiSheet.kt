@@ -37,7 +37,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun LexiSheet(
     title: String, expandable: Boolean = false, initiallyExpanded: Boolean = false, onDismiss: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.(() -> Unit) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
     var drag by remember { mutableFloatStateOf(0f) }
@@ -132,7 +132,7 @@ internal fun LexiSheet(
                                 }
                             }
                         }
-                        content()
+                        content(::close)
                     }
                 }
             }
