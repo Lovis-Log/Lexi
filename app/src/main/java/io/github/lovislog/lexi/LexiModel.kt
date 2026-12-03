@@ -63,7 +63,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
 
     val history = repository.history.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun deleteHistory(id: String) = action { repository.deleteHistory(id) }
+    fun deleteHistory(ids: List<String>) = action { repository.deleteHistory(ids) }
     fun clearHistory() = action { repository.clearHistory() }
 
     fun loadProvider() = action {
@@ -145,20 +145,21 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableNotice.value = LocalizedText("已删除 $count 张卡片", "Deleted $count cards")
     }
 
-    fun fetchModels(base: String, key: String) = providerAction(LocalizedText("正在获取模型…", "Fetching models…")) {
-        val models = application.lookupService.listModels(settings.draft(base, "", key))
-        mutableProviderForm.value = ProviderFormState(
-            models = models,
-            feedback = ProviderFeedback(LocalizedText("已获取 ${models.size} 个模型，请选择。", "Found ${models.size} models. Choose one to continue.")),
-            busy = true,
-            showPicker = true,
-        )
-    }
+    fun fetchModels(base: String, key: String, openPicker: Boolean = false) =
+        providerAction(LocalizedText("正在获取模型…", "Fetching models…")) {
+            val models = application.lookupService.listModels(settings.draft(base, "", key))
+            mutableProviderForm.value = ProviderFormState(
+                models = models,
+                feedback = ProviderFeedback(LocalizedText("已获取 ${models.size} 个模型。", "Found ${models.size} models.")),
+                busy = true,
+                showPicker = openPicker,
+            )
+        }
 
     fun saveProvider(base: String, model: String, key: String) =
         providerAction(LocalizedText("正在测试模型的 JSON 响应…", "Testing the model’s JSON response…")) {
             val candidate = settings.draft(base, model, key)
-            if (candidate.model.isBlank()) throw LookupFailure("请先选择或填写模型。", "Choose or enter a model ID.")
+            if (candidate.model.isBlank()) throw LookupFailure("请先选择模型。", "Choose a model first.")
             application.lookupService.verifyProvider(candidate)
             mutableProvider.value = settings.save(candidate)
             mutableProviderSecret.value = candidate.apiKey

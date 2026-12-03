@@ -2,6 +2,7 @@ package io.github.lovislog.lexi
 
 import androidx.room.Dao
 import androidx.room.Database
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -30,6 +31,14 @@ internal data class HistoryRow(
     val input: LookupInput get() = LookupInput(text, context)
 }
 
+internal data class HistoryLookupRow(
+    @Embedded val entry: HistoryRow,
+    val cachedResult: String?,
+    val savedResult: String?,
+)
+
+internal data class HistoryEntry(val row: HistoryRow, val meaning: String)
+
 @Entity(tableName = "flashcards")
 internal data class CardRow(
     @PrimaryKey val id: String,
@@ -55,14 +64,20 @@ internal interface LexiDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun cache(lookup: CachedLookup)
 
-    @Query("SELECT * FROM lookup_history ORDER BY viewedAt DESC, id")
-    fun observeHistory(): Flow<List<HistoryRow>>
+    @Query("""
+        SELECT history.*, cache.resultJson AS cachedResult, cards.resultJson AS savedResult
+        FROM lookup_history AS history
+        LEFT JOIN lookup_cache AS cache ON cache.id = history.id
+        LEFT JOIN flashcards AS cards ON cards.id = history.id
+        ORDER BY history.viewedAt DESC, history.id
+    """)
+    fun observeHistory(): Flow<List<HistoryLookupRow>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun recordHistory(row: HistoryRow)
 
-    @Query("DELETE FROM lookup_history WHERE id = :id")
-    suspend fun deleteHistory(id: String)
+    @Query("DELETE FROM lookup_history WHERE id IN (:ids)")
+    suspend fun deleteHistory(ids: List<String>)
 
     @Query("DELETE FROM lookup_history")
     suspend fun clearHistory()

@@ -6,6 +6,7 @@ import androidx.room.withTransaction
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,9 +37,22 @@ internal class LexiRepository(
     private val lookupLock = Mutex()
     val cards = dao.observeCards().map { rows -> rows.map(CardRow::toCard) }
 
-    val history = dao.observeHistory()
+    val history = dao.observeHistory().map { rows ->
+        rows.map { (entry, cachedResult, savedResult) ->
+            val meaning = sequenceOf(cachedResult, savedResult).filterNotNull().firstNotNullOfOrNull { json ->
+                try {
+                    lexiJson.decodeFromString<LookupResult>(json).listMeaning.takeIf { it.isNotBlank() }
+                } catch (_: SerializationException) {
+                    null
+                }
+            }
+            HistoryEntry(entry, meaning.orEmpty())
+        }
+    }.flowOn(Dispatchers.Default)
 
-    suspend fun deleteHistory(id: String) = dao.deleteHistory(id)
+    suspend fun deleteHistory(ids: List<String>) = database.withTransaction {
+        ids.chunked(900).forEach { dao.deleteHistory(it) }
+    }
     suspend fun clearHistory() = dao.clearHistory()
 
     suspend fun lookup(input: LookupInput): LookupResult {

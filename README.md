@@ -4,9 +4,9 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 ## 下载与安装
 
-当前版本为 **v0.2.3-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库和复习进度。
+当前版本为 **v0.2.4-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库和复习进度。
 
-[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.3-preview/Lexi-v0.2.3-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.3-preview)
+[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.4-preview/Lexi-v0.2.4-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.4-preview)
 
 ### 应用内更新
 

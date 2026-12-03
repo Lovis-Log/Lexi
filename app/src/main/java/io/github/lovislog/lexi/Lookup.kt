@@ -99,6 +99,13 @@ data class LookupResult(
 internal fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
+internal val LookupResult.listMeaning: String
+    get() {
+        if (langGroup == LibraryLanguage.ZH) return explanation.answerEn.trim()
+        val meanings = listOf(explanation.meaningZh) + explanation.senses.map(Sense::zh)
+        return meanings.asSequence().map(String::trim).filter(String::isNotEmpty).distinct().joinToString("；")
+    }
+
 internal val LookupResult.reviewWordKey: String
     get() = LookupInput(explanation.answerEn).canonicalText.lowercase(Locale.ROOT)
 

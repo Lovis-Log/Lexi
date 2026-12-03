@@ -12,11 +12,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -33,7 +36,8 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     val secret by model.providerSecret.collectAsStateWithLifecycle()
     val keyDraft by model.providerKeyDraft.collectAsStateWithLifecycle()
     var base by rememberSaveable(config?.baseUrl) { mutableStateOf(config?.baseUrl.orEmpty()) }
-    var modelId by rememberSaveable(config?.model) { mutableStateOf(config?.model.orEmpty()) }
+    var modelId by rememberSaveable(config?.baseUrl, config?.model) { mutableStateOf(config?.model.orEmpty()) }
+    var modelEndpoint by rememberSaveable(config?.baseUrl) { mutableStateOf(endpoint(config?.baseUrl.orEmpty())?.toString()) }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
         it?.let(model::export)
     }
@@ -53,15 +57,18 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
         FoldingCard(tr("AI 接口", "AI endpoint"), initiallyExpanded = openAi) {
             config?.let { saved ->
                 val draftEndpoint = endpoint(base)
+                val draftEndpointId = draftEndpoint?.toString()
                 val savedKey = secret.takeIf { draftEndpoint != null && draftEndpoint == endpoint(saved.baseUrl) }.orEmpty()
                 ProviderForm(
-                    saved, form, model, base, modelId, keyDraft ?: savedKey,
+                    saved, form, model, base,
+                    modelId.takeIf { draftEndpointId == modelEndpoint }.orEmpty(), keyDraft ?: savedKey,
                     onBase = {
                         base = it
                         model.clearProviderFeedback(clearModels = true)
                     },
                     onModel = {
                         modelId = it
+                        modelEndpoint = draftEndpointId
                         model.clearProviderFeedback()
                     },
                 )
@@ -84,9 +91,6 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                     }
                 }
             }
-            Text(tr("适用于查词结果和词库详情中的释义、搭配、例句及其他阅读内容。",
-                "Applies to definitions, collocations, examples, and other content in lookup and library details."),
-                style = MaterialTheme.typography.bodySmall)
             SectionTitle(tr("背景动态氛围", "Background ambience"))
             ChoiceRow {
                 val options = listOf(
@@ -111,9 +115,6 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             }
         }
         FoldingCard(tr("词库导出与备份", "Vocabulary export and backup")) {
-            Text(tr("JSON 备份包含词库和复习进度。PDF 可直接打印。",
-                "JSON backs up vocabulary and review progress. PDF is ready to print."),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(enabled = !working, onClick = { saveFile.launch("Lexi-backup.json") },
                     modifier = Modifier.weight(1f)) { Text(tr("导出 JSON", "Export JSON")) }
@@ -226,18 +227,29 @@ private fun ProviderForm(
             app.fetchModels(base, apiKey)
         },
     ) { Text(tr("获取模型", "Fetch models")) }
-    OutlinedTextField(
-        value = model,
-        onValueChange = onModel,
-        label = { Text("Model") },
+    OutlinedCard(
+        onClick = {
+            focus.clearFocus()
+            if (form.models.isEmpty()) app.fetchModels(base, apiKey, openPicker = true)
+            else app.setModelPicker(true)
+        },
+        enabled = !form.busy && canAuthenticate,
         modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        enabled = !form.busy,
-        supportingText = { Text(tr("查询与照片识字共用此模型。照片识字需要模型支持图片输入。",
-            "Text and photo lookups share this model. Photo lookup requires image input support.")) },
-    )
-    TextButton(enabled = !form.busy && form.models.isNotEmpty(), onClick = { app.setModelPicker(true) }) {
-        Text(tr("选取模型", "Choose model"))
+        colors = CardDefaults.outlinedCardColors(containerColor = Color.Transparent),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Model", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(model.ifBlank { tr("请选择模型", "Select a model") },
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Chevron(form.showPicker)
+        }
     }
 
     form.feedback?.let { feedback ->
