@@ -32,7 +32,7 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 ## 官网
 
-[访问 Lexi 官网](https://lexi-app-5uz.pages.dev)
+[访问 Lexi 官网](https://lexiapp.pages.dev)
 
 官网源码在 `website` 目录。打开 `website/index.html` 可本地预览。
 Cloudflare Pages 的发布目录为 `website`，无需构建。
