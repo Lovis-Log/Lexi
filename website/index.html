@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Lexi | 一词一境，温故知新</title>
+  <meta name="description" content="Lexi 是一款懂语境的 Android AI 词典与记忆卡片应用，支持随手查词、拍照取词、FSRS-6 间隔复习与本地词库备份。">
+  <meta name="theme-color" content="#F5F8FE">
+  <link rel="icon" href="./assets/lexi.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./assets/desktop.css">
+  <link rel="stylesheet" href="./assets/site.css">
+</head>
+<body>
+  <!-- Custom Circle Cursor -->
+  <div class="cursor-ring" id="cursorRing" aria-hidden="true"></div>
+  <div class="cursor-dot" id="cursorDot" aria-hidden="true"></div>
+
+  <!-- Soft Glowing Cloud Background -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+    <div class="mouse-glow" id="mouseGlow"></div>
+  </div>
+
+  <header>
+    <div class="container nav-inner">
+      <a class="brand" href="#top" id="brandLink">
+        <svg class="logo-mark" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <rect x="6" y="8" width="24" height="26" rx="6" fill="#E8F0FE" stroke="#1A73E8" stroke-width="1.5"/>
+          <rect x="10" y="5" width="24" height="26" rx="6" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.8"/>
+          <path d="M17.5 12.5V23.5H26" stroke="#0F172A" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="29" cy="10" r="2.1" fill="#1A73E8"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">Lexi</span>
+          <span class="brand-divider"></span>
+          <span class="brand-slogan" data-i18n="slogan">一词一境，温故知新</span>
+        </div>
+      </a>
+      <div class="nav-actions">
+        <button class="lang-btn" id="langToggle" type="button">EN</button>
+        <button class="nav-download" id="downloadBtnNav" type="button" data-i18n="navDownload">下载 APK</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow hero-in d1">
+            <span class="eyebrow-dot"></span>
+            <span data-i18n="versionBadge">Android 预览版</span>
+          </div>
+          <h1 class="hero-in d2" data-i18n="heroTitle">一查即懂，温故不忘</h1>
+          <p class="hero-desc hero-in d3" data-i18n="heroDesc">随手丢进词句与上下文，看懂它在这一刻的真正意思。顺手收进词库，下次用卡片复习。</p>
+          <div class="cta-row hero-in d4">
+            <button class="btn-primary" id="downloadBtnMain" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span data-i18n="ctaDownload">下载 APK</span>
+            </button>
+          </div>
+          <div class="hero-meta hero-in d4">
+            <span data-i18n="metaSpec">Android 8.0+</span>
+            <span class="meta-pill" data-i18n="metaByok">自备 API Key</span>
+
+          </div>
+        </div>
+
+        <!-- Fully Interactive 20:9 Android Device Mockup -->
+        <div class="device-stage hero-in d3" id="phoneStage">
+          <div class="device-wrap" id="phoneFloat">
+            <div class="device-bezel">
+              <div class="device-screen" id="deviceScreen">
+                <div class="status-bar">
+                  <span id="phoneClock">21:17</span>
+                  <span class="camera-pill" aria-hidden="true"></span>
+                  <span>5G 100</span>
+                </div>
+
+                <div class="app-content">
+                  <div class="phone-panel active" id="panel-lookup">
+                    <div class="lookup-home" id="lookupHome">
+                      <div class="lookup-wordmark">Lexi</div>
+                      <div class="lookup-composer">
+                        <div class="lookup-pill">
+                          <button class="lookup-icon" id="mockLookupBtn" type="button" data-label="mockLookupBtn" aria-label="查词">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 4.5 4.5" stroke-linecap="round"/></svg>
+                          </button>
+                          <input type="search" id="phoneQueryInput" maxlength="800" data-label="fieldQuery" data-placeholder="queryPlaceholder" placeholder="queryPlaceholder" aria-label="输入要查的词句" autocomplete="off" enterkeyhint="search">
+                          <button class="lookup-icon" id="lookupOptions" type="button" data-label="options" aria-label="更多查词方式" aria-expanded="false" aria-controls="lookupMenu">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14m-7-7v14"/></svg>
+                          </button>
+                        </div>
+                        <div class="lookup-menu" id="lookupMenu" hidden>
+                          <button class="recent-item" id="toggleCtxBtn" type="button" aria-controls="ctxInputWrap" data-i18n="mockAddCtx">附上语境</button>
+                          <button class="recent-item" id="mockOcrBtn" type="button" data-i18n="photo">拍照 / 相册取词</button>
+                        </div>
+                        <div class="lexi-card suggestions" id="searchSuggestions" hidden></div>
+                        <div class="ctx-input-wrap" id="ctxInputWrap">
+                          <label class="app-field"><span data-i18n="fieldContext">贴入原句或语境（选填）</span><textarea class="phone-ctx-input" id="phoneCtxInput" rows="3" maxlength="1600"></textarea></label>
+                        </div>
+                      </div>
+                      <div class="lexi-card" id="lookupRecent">
+                        <button class="recent-header" id="toggleRecentBtn" type="button" aria-expanded="false" aria-controls="recentList">
+                          <span data-i18n="mockRecent">最近查过</span>
+                          <span class="app-muted"><span id="recentCountLabel"></span> <span class="accordion-chevron" aria-hidden="true">⌄</span></span>
+                        </button>
+                        <div class="recent-list" id="recentList"></div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="phone-panel" id="panel-result">
+                    <button class="ctx-link phone-back" id="resultBack" type="button"><span aria-hidden="true">←</span> <span data-i18n="back">返回</span></button>
+                    <div id="spellingNotice" class="lexi-card" hidden></div>
+                    <div class="lexi-card" id="lookupResultCard" aria-live="polite"></div>
+                  </div>
+                  <div class="phone-panel" id="panel-history">
+                    <button class="ctx-link phone-back" id="historyBack" type="button"><span aria-hidden="true">←</span> <span data-i18n="back">返回</span></button>
+                    <div class="app-row">
+                      <span class="page-h2" data-i18n="history">历史记录</span>
+                      <button class="pill-light" id="historyManage" type="button" data-i18n="manage">管理</button>
+                    </div>
+                    <input class="phone-ctx-input app-search" id="historySearchInput" type="search" data-label="historySearch" data-placeholder="historySearch" placeholder="historySearch" aria-label="historySearch">
+                    <div id="historyItems"></div>
+                    <div class="app-actions manage-actions" id="historyActions" hidden></div>
+                  </div>
+
+                  <!-- Tab 2: Review -->
+                  <div class="phone-panel" id="panel-review">
+                    <div class="page-h2" data-i18n="tabReview">复习</div>
+                    <div class="review-sub">
+                      <span id="dueCountText" style="font-size:13px;font-weight:700;">待复习 12</span>
+                      <button class="pill-light" id="toggleQueueBtn" type="button" data-i18n="mockViewAll">查看全部</button>
+                    </div>
+                    <div class="app-muted" id="reviewedCount"></div>
+
+                    <div class="flashcard-wrap" id="demoFlashcardWrap" role="button" tabindex="0" aria-pressed="false" data-label="mockFlipHint" aria-label="轻触卡片翻面">
+                      <div class="flashcard" id="demoFlashcard">
+                        <div class="card-face">
+                          <div style="display:flex;justify-content:space-between;align-items:center;">
+                            <span class="pill-light" id="cardBadge">表达 · 中译英</span>
+
+                          </div>
+                          <div id="cardFrontText" style="font-size:14px;font-weight:700;text-align:center;line-height:1.45;">这件事我得再考虑一下，晚点回复你。</div>
+                          <div style="font-size:10.5px;color:var(--ink-3);text-align:center;" data-i18n="mockFlipHint">轻触卡片翻面</div>
+                        </div>
+                        <div class="card-face card-back">
+                          <span class="pill-light" style="align-self:flex-start;color:var(--phone-accent);" data-i18n="reviewAnswer">答案解析</span>
+                          <div id="cardBackText" style="font-size:13.5px;font-weight:700;color:var(--phone-accent);text-align:center;line-height:1.45;">Let me sleep on it and get back to you later.</div>
+                          <div id="cardBackTip" style="font-size:10.5px;color:var(--ink-3);text-align:center;">sleep on it · get back to sb</div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="fsrs-row" hidden>
+                      <button class="fsrs-btn" style="background:#FEE2E2;color:#B91C1C;" data-fsrs="forgot" type="button" data-i18n="btnForgot">忘了</button>
+                      <button class="fsrs-btn" style="background:#FEF3C7;color:#B45309;" data-fsrs="fuzzy" type="button" data-i18n="btnFuzzy">模糊</button>
+                      <button class="fsrs-btn" style="background:#CCFBF1;color:#0F766E;" data-fsrs="master" type="button" data-i18n="btnMaster">掌握</button>
+                    </div>
+                    <div class="lexi-card" id="reviewEmpty" hidden></div>
+                  </div>
+
+                  <!-- Tab 3: Library -->
+                  <div class="phone-panel" id="panel-library">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                      <div><span class="page-h2" data-i18n="tabLibrary">词库</span><span class="pill-light" id="libraryModeTag" hidden></span></div>
+                      <div class="app-actions"><button class="pill-light" id="libraryManage" type="button" data-i18n="manage">管理</button><button class="lookup-btn-pill" id="toggleAddWordBtn" type="button" data-i18n="mockAddWord">+ 新增词句</button><button class="pill-light" id="librarySelectAll" type="button" hidden></button></div>
+                    </div>
+
+                    <div class="lexi-card app-search" id="librarySearchBox" style="padding:8px 12px;display:flex;align-items:center;gap:6px;">
+                      <input id="libSearchInput" type="text" placeholder="搜索词句、释义或标签" data-placeholder="librarySearch" data-label="librarySearch" aria-label="搜索词句、释义或标签" style="width:100%;border:none;background:transparent;font-size:11.5px;color:var(--ink);outline:none;" />
+                      <button id="clearLibSearchBtn" type="button" data-label="clearSearch" aria-label="清除搜索" style="display:none;border:none;background:none;color:var(--ink-3);font-size:12px;">✕</button>
+                    </div>
+
+                    <div class="lexi-card" id="libraryOverview" hidden><button class="date-accordion-toggle" id="libraryOverviewToggle" type="button" aria-controls="libraryOverviewText">词库概览</button><p id="libraryOverviewText" class="app-muted"></p></div>
+                    <div class="mode-pills" id="libFilterPills"><button class="mode-pill active" data-filter="all" type="button" data-i18n="libAll">全部</button><button class="mode-pill" data-filter="en" type="button" data-i18n="libraryEn">英文词库</button><button class="mode-pill" data-filter="zh" type="button" data-i18n="libraryZh">中文词库</button></div>
+                    <div class="mode-pills" id="libTypes"></div>
+                    <div class="app-row" id="libraryManageSummary" hidden><span class="app-muted" id="libraryCount"></span><button class="mode-pill" id="libraryPausedOnly" type="button"></button></div>
+                    <div id="libItemsContainer"></div>
+                    <div class="app-actions manage-actions" id="libraryActions" hidden></div>
+                  </div>
+
+                  <!-- Tab 4: Settings -->
+                  <div class="phone-panel" id="panel-settings">
+                    <div class="page-h2" data-i18n="tabSettings">设置</div>
+
+                    <div class="setting-card" id="setCard-ai">
+                      <button class="setting-header" type="button" data-acc="setCard-ai" aria-expanded="false" aria-controls="setting-ai"><span data-i18n="setAi">AI 接口</span><span class="accordion-chevron" aria-hidden="true">⌄</span></button>
+                      <div class="setting-body" id="setting-ai">
+                      <label class="app-field"><span data-i18n="endpoint">接口地址</span>
+                      <input id="endpoint" class="phone-ctx-input" value="https://api.deepseek.com" readonly></label>
+                      <label class="app-field"><span data-i18n="apiKey">API Key</span>
+                      <input id="previewKey" class="phone-ctx-input" value="••••••••" readonly></label>
+                      <label class="app-field"><span data-i18n="modelId">模型 ID</span>
+                      <select class="phone-ctx-input" id="previewModel"><option>deepseek-flash</option></select></label>
+                      <div class="app-actions">
+                      <button id="fetchModelsBtn" class="pill-light" type="button" data-i18n="fetchModels">获取模型</button>
+                      <button id="testApiBtn" class="lookup-btn-pill" type="button" data-i18n="saveTest">保存并测试</button></div><span data-i18n="testHint">当前为演示环境，响应来自内置示例。</span></div></div>
+                    <div class="setting-card" id="setCard-look">
+                      <button class="setting-header" type="button" data-acc="setCard-look" aria-expanded="false" aria-controls="setting-look"><span data-i18n="setLook">外观设置</span><span class="accordion-chevron" aria-hidden="true">⌄</span></button>
+                      <div class="setting-body" id="setting-look"><span data-i18n="appLanguage">系统语言</span>
+                      <div class="mode-pills">
+                      <button class="mode-pill active" data-app-lang="zh" type="button">简体中文</button>
+                      <button class="mode-pill" data-app-lang="en" type="button">English</button></div><span data-i18n="readSize">阅读字号</span>
+                      <div class="mode-pills">
+                      <button class="mode-pill active" data-read-size="small" type="button" data-i18n="small">小</button>
+                      <button class="mode-pill" data-read-size="medium" type="button" data-i18n="medium">中</button>
+                      <button class="mode-pill" data-read-size="large" type="button" data-i18n="large">大</button></div><span data-i18n="ambience">背景动态氛围</span>
+                      <div class="mode-pills">
+                      <button class="mode-pill active" data-ambience="clouds" type="button" data-i18n="clouds">柔光流云</button>
+                      <button class="mode-pill" data-ambience="grid" type="button" data-i18n="grid">神经网格</button>
+                      <button class="mode-pill" data-ambience="still" type="button" data-i18n="still">纯净静态</button></div><span data-i18n="themeColor">轻快主题配色</span>
+                      <div class="mode-pills">
+                      <button class="mode-pill active" data-phone-theme="blue" type="button" data-i18n="themeBlue">晴空蓝</button>
+                      <button class="mode-pill" data-phone-theme="violet" type="button" data-i18n="themeViolet">星云紫</button>
+                      <button class="mode-pill" data-phone-theme="mint" type="button" data-i18n="themeMint">薄荷绿</button></div></div></div>
+                    <div class="setting-card" id="setCard-export">
+                      <button class="setting-header" type="button" data-acc="setCard-export" aria-expanded="false" aria-controls="setting-export"><span data-i18n="setExport">词库导出与备份</span><span class="accordion-chevron" aria-hidden="true">⌄</span></button>
+                      <div class="setting-body" id="setting-export"><span data-i18n="exportHint">JSON 完整保留词库与记忆曲线；PDF 排版清爽，可直接打印成册。</span>
+                      <div class="app-actions">
+                      <button id="exportJsonBtn" class="pill-light" type="button" data-i18n="exportJson">导出 JSON</button>
+                      <button id="exportPdfBtn" class="pill-light" type="button" data-i18n="exportPdf">导出 PDF</button>
+                      <button id="importJsonBtn" class="pill-light" type="button" data-i18n="importJson">导入 JSON</button>
+                      <input id="importFile" type="file" accept=".json,application/json" hidden></div></div></div>
+                    <div class="setting-card" id="setCard-limit">
+                      <button class="setting-header" type="button" data-acc="setCard-limit" aria-expanded="false" aria-controls="setting-limit"><span data-i18n="reviewSettings">复习设置</span><span class="accordion-chevron" aria-hidden="true">⌄</span></button>
+                      <div class="setting-body" id="setting-limit">
+                        <strong data-i18n="reviewVisible">显示复习窗口</strong>
+                        <div class="mode-pills"><button class="mode-pill active" data-review-visible="yes" type="button" data-i18n="yes">是</button><button class="mode-pill" data-review-visible="no" type="button" data-i18n="no">否</button></div>
+                        <div class="app-field" id="dailyLimitOptions"><div class="app-row"><strong data-i18n="setLimit">每日复习词数上限</strong><output id="dailyLimitVal">20</output></div>
+                      <input id="limitSlider" type="range" min="5" max="50" value="20" data-label="setLimit" aria-label="每日复习词数上限"><span data-i18n="limitLabel">新学与温习卡片共用每日上限。</span></div></div></div>
+                    <div class="setting-card" id="setCard-update">
+                      <button class="setting-header" type="button" data-acc="setCard-update" aria-expanded="false" aria-controls="setting-update"><span data-i18n="setUpdate">应用更新</span><span class="setting-trailing"><span id="appVerLabel">0.2.5-preview</span><span class="accordion-chevron" aria-hidden="true">⌄</span></span></button>
+                      <div class="setting-body" id="setting-update"><span data-i18n="updateExample">在线更新演示</span>
+                      <p id="updateStatus" aria-live="polite"></p>
+                      <div class="ota-bar-wrap" id="otaBarWrap">
+                      <div class="ota-bar-fill" id="otaBarFill"></div></div>
+                      <div class="app-actions">
+                      <button id="checkOtaBtn" class="lookup-btn-pill" type="button" data-i18n="updateCheck">检查更新</button>
+                      <button class="pill-light" id="laterOtaBtn" type="button" hidden></button></div></div></div>
+                    <div class="setting-card" id="setCard-about">
+                      <button class="setting-header" type="button" data-acc="setCard-about" aria-expanded="false" aria-controls="setting-about"><span data-i18n="setAbout">关于 Lexi</span><span class="accordion-chevron" aria-hidden="true">⌄</span></button>
+                      <div class="setting-body" id="setting-about"><span data-i18n="aboutDescription">轻巧纯粹的 Android AI 词典与私人词库。</span><a class="pill-light" href="https://github.com/Lovis-Log/Lexi" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div>
+                  </div>
+                </div>
+
+                <div class="phone-overlay photo-page" id="photoOverlay" hidden>
+                  <div class="phone-sheet" role="dialog" aria-modal="true" aria-labelledby="photoTitle">
+                  <div class="sheet-heading">
+                  <strong id="photoTitle" data-i18n="photoLookup">拍照取词</strong>
+                  <button class="pill-light" id="closePhoto" type="button" data-i18n="close">关闭</button></div>
+                  <div class="app-actions" id="photoSources">
+                  <button id="takePhotoBtn" class="pill-light" type="button" data-i18n="takePhoto">拍照</button>
+                  <button id="galleryBtn" class="pill-light" type="button" data-i18n="fromGallery">从相册选择</button></div>
+                  <div id="cropPreview" hidden><div class="crop-canvas"><p id="cropText"></p><div class="crop-frame" id="cropFrame"><i data-corner="nw"></i><i data-corner="ne"></i><i data-corner="sw"></i><i data-corner="se"></i></div></div><p class="app-muted" data-i18n="cropHelp">拖动选框或四角，框住想查的句子。</p></div>
+                  <button id="recognizeBtn" class="lookup-btn-pill" type="button" data-i18n="cropAction">识别并查词</button></div></div>
+                <div class="phone-overlay" id="detailOverlay" hidden>
+                  <div class="phone-sheet detail-sheet" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+                    <div class="detail-handle" id="detailHandle" aria-hidden="true" hidden></div>
+                    <div class="sheet-heading">
+                      <strong id="detailTitle"></strong>
+                      <button class="detail-icon accordion-chevron" id="toggleDetail" type="button" aria-controls="detailContent" aria-expanded="false" aria-label="展开详情" hidden>⌃</button>
+                      <button class="detail-icon" id="closeDetail" type="button" data-label="close" aria-label="关闭">×</button>
+                    </div>
+                    <div id="detailContent"></div>
+                  </div>
+                </div>
+
+                <!-- Floating Glass Bottom Navigation Capsule -->
+                <nav class="floating-nav" aria-label="App Preview Navigation">
+                  <button class="phone-tab active" data-tab="lookup" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                    <span data-i18n="tabLookup">查词</span>
+                  </button>
+                  <button class="phone-tab" data-tab="review" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><line x1="9" y1="10" x2="15" y2="10"/><line x1="9" y1="14" x2="13" y2="14"/></svg>
+                    <span data-i18n="tabReview">复习</span>
+                  </button>
+                  <button class="phone-tab" data-tab="library" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="8" y2="18"/><line x1="12" y1="6" x2="12" y2="18"/><line x1="16" y1="6" x2="16" y2="18"/></svg>
+                    <span data-i18n="tabLibrary">词库</span>
+                  </button>
+                  <button class="phone-tab" data-tab="settings" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="8" x2="20" y2="8"/><line x1="4" y1="16" x2="20" y2="16"/><circle cx="9" cy="8" r="2" fill="currentColor"/><circle cx="15" cy="16" r="2" fill="currentColor"/></svg>
+                    <span data-i18n="tabSettings">设置</span>
+                  </button>
+                </nav>
+              </div>
+            </div>
+          </div>
+          <div class="phone-hint-badge" data-i18n="phoneInteractiveTip">点一点，上手体验</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Animated Feature Stage -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <h2 data-i18n="featuresTitle">功能预览</h2>
+
+        </div>
+
+        <div class="stage-container reveal reveal-d1">
+          <div class="stage-tabs" id="stageTabs">
+            <button class="stage-tab active reveal reveal-d1" data-scene="0" type="button">
+              <span class="stage-tab-bar"></span>
+
+              <div class="stage-tab-title" data-i18n="f1Title">语境查词</div>
+              <div class="stage-tab-desc" data-i18n="f1Desc">同一个意思，追剧、写邮件或逛超市各有说法——补一句场景，给出最贴切的那一个。</div>
+            </button>
+            <button class="stage-tab reveal reveal-d2" data-scene="1" type="button">
+              <span class="stage-tab-bar"></span>
+
+              <div class="stage-tab-title" data-i18n="f2Title">点词与拍照取词</div>
+              <div class="stage-tab-desc" data-i18n="f2Desc">释义里的生词一点即查，顺藤摸瓜；书页与屏幕上的句子，拍下框选就能解析。</div>
+            </button>
+            <button class="stage-tab reveal reveal-d3" data-scene="2" type="button">
+              <span class="stage-tab-bar"></span>
+
+              <div class="stage-tab-title" data-i18n="f3Title">翻卡复习</div>
+              <div class="stage-tab-desc" data-i18n="f3Desc">没记住的词当轮再见，熟悉的则交给 FSRS 安排下次复习。</div>
+            </button>
+            <button class="stage-tab reveal reveal-d4" data-scene="3" type="button">
+              <span class="stage-tab-bar"></span>
+
+              <div class="stage-tab-title" data-i18n="f4Title">自带密钥，词库归己</div>
+              <div class="stage-tab-desc" data-i18n="f4Desc">直连你自己的 AI 接口，不经第三方中转；所有生词安心存在本地，随时导出 JSON 或 PDF。</div>
+            </button>
+          </div>
+
+          <div class="stage-visual">
+            <!-- Scene 0: Context Switcher -->
+            <div class="stage-scene active" id="scene-0">
+              <div class="scene-card">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;" id="ctxDemoPills">
+                  <button class="ctx-pill lit" data-idx="0" type="button" data-i18n="cPill1">美剧口语</button>
+                  <button class="ctx-pill" data-idx="1" type="button" data-i18n="cPill2">发给老板</button>
+                  <button class="ctx-pill" data-idx="2" type="button" data-i18n="cPill3">搜「洗发水」</button>
+                </div>
+                <div id="ctxDemoOutput" style="font-size:17px;font-weight:700;color:var(--ink);margin-bottom:6px;">I'm swamped right now.</div>
+                <div id="ctxDemoNote" style="font-size:12.5px;color:var(--ink-2);" data-i18n="cNote1">手头忙得团团转，抽不开身。</div>
+              </div>
+            </div>
+
+            <!-- Scene 1: OCR Laser + Dashed Underline -->
+            <div class="stage-scene" id="scene-1">
+              <div class="ocr-frame">
+                <div class="ocr-beam"></div>
+                <div style="font-size:11.5px;color:var(--mint);font-weight:700;margin-bottom:8px;" data-i18n="sceneCrop">框选取词</div>
+                <div style="font-size:17px;font-weight:600;line-height:1.6;">
+                  Let's <span style="border-bottom:2px dashed var(--accent);color:var(--accent);">sleep on it</span> tonight.
+                </div>
+              </div>
+              <div class="scene-card" style="padding:14px 18px;font-size:13px;color:var(--ink-2);">
+                <strong style="color:var(--ink);">sleep on it</strong> <span data-i18n="sceneTranslation">先睡一觉，把决定留到明天再想。</span>
+              </div>
+            </div>
+
+            <!-- Scene 2: 3D Flashcard + FSRS -->
+            <div class="stage-scene" id="scene-2">
+              <div class="stage-flip-card">
+                <div style="font-size:11px;color:var(--violet);font-weight:700;margin-bottom:10px;">FSRS</div>
+                <div style="font-size:16px;font-weight:700;margin-bottom:12px;">Let me sleep on it and get back to you.</div>
+                <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
+                  <span class="ctx-pill" style="background:#FEE2E2;color:#B91C1C;" data-i18n="sceneRepeat">隔 2–3 张</span>
+                  <span class="ctx-pill" style="background:#FEF3C7;color:#B45309;" data-i18n="sceneUnsure">隔 5–6 张</span>
+                  <span class="ctx-pill" style="background:#CCFBF1;color:#0F766E;" data-i18n="sceneNext">下次复习</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene 3: BYOK Flow & In-App Sync -->
+            <div class="stage-scene" id="scene-3">
+              <div class="scene-card">
+                <div style="font-size:12px;color:var(--ink-3);margin-bottom:10px;" data-i18n="byokFlowLabel">请求从手机直达你配置的模型接口，零中间商经手。</div>
+                <div class="byok-flow">
+                  <div class="flow-node">Lexi App</div>
+                  <div class="flow-line"><div class="flow-pulse"></div></div>
+                  <div class="flow-node" style="color:var(--accent);">Your API Key</div>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap;">
+                  <span class="ctx-pill">OpenAI</span>
+                  <span class="ctx-pill">DeepSeek</span>
+                  <span class="ctx-pill">Gemini</span>
+
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Start & Download -->
+    <section class="section" id="download-section">
+      <div class="container">
+        <div class="download-panel reveal">
+          <div class="dl-top">
+            <h2 style="font-size:22px;font-weight:800;letter-spacing:-0.02em;" data-i18n="guideTitle">三步上手</h2>
+            <div class="dl-actions">
+              <a class="btn-secondary" href="https://github.com/Lovis-Log/Lexi" target="_blank" rel="noopener noreferrer" data-i18n="githubRepo">GitHub 仓库</a>
+              <button class="btn-primary" id="downloadBtnBottom" type="button" data-i18n="ctaDownload">下载 APK</button>
+            </div>
+          </div>
+
+          <div class="steps-row">
+            <div class="step-box reveal reveal-d1">
+              <div class="step-num">STEP 01</div>
+              <div class="step-title" data-i18n="step1Title">下载安装</div>
+              <p class="step-desc" data-i18n="step1Desc">下载安装包，在 Android 手机上轻点安装即可开启。</p>
+            </div>
+            <div class="step-box reveal reveal-d2">
+              <div class="step-num">STEP 02</div>
+              <div class="step-title" data-i18n="step2Title">填入 API Key</div>
+              <p class="step-desc" data-i18n="step2Desc">推荐使用 DeepSeek API。申请密钥后，打开「设置 → AI 接口」粘贴填入并选好模型，点一下「保存并测试」即可连通。</p>
+              <a class="step-link" href="https://platform.deepseek.com/" target="_blank" rel="noopener noreferrer" data-i18n="apo">DeepSeek 开放平台 ↗</a>
+            </div>
+            <div class="step-box reveal reveal-d3">
+              <div class="step-num">STEP 03</div>
+              <div class="step-title" data-i18n="step3Title">随时保持最新</div>
+              <p class="step-desc" data-i18n="step3Desc">在「设置 → 应用更新」里检查新版，再下载并安装。</p>
+            </div>
+          </div>
+
+          <div class="changelog-box">
+            <button class="changelog-toggle" id="changelogToggle" type="button">
+              <span data-i18n="changelogTitle">更新日志</span>
+              <span id="changelogArrow">▾</span>
+            </button>
+            <div class="changelog-content" id="changelogContent">
+
+              <strong data-i18n="clVersion">v0.2.5-preview</strong>
+              <ul>
+                <li data-i18n="cl1">查词新增输入联想与拼写纠错，手滑打错也能懂你。</li>
+                <li data-i18n="cl2">词库可按语种与词句类型筛选，也能批量整理。</li>
+                <li data-i18n="cl3">复习兼顾「看词识义」与「汉译表达」，支持导出 JSON 备份与 PDF 词单。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="reveal">
+    <div class="container footer-inner">
+
+      <div class="footer-links">
+        <a class="footer-link" href="https://github.com/Lovis-Log/Lexi" target="_blank" rel="noopener noreferrer">GitHub · Lovis-Log/Lexi</a>
+
+        <a class="footer-link" href="#top" data-i18n="backToTop">回到顶部</a>
+      </div>
+    </div>
+  </footer>
+
+  <div class="modal-backdrop" id="downloadModal" role="dialog" aria-modal="true" aria-describedby="downloadQrHint" data-label="modalDlTitle" aria-label="下载 Lexi APK">
+    <div class="modal-card download-card">
+      <p class="download-qr-hint" id="downloadQrHint" data-i18n="downloadQrHint">用安卓手机扫码下载 APK。</p>
+      <img class="download-qr" src="./assets/download-qr.svg" width="196" height="196" alt="手机扫码下载 Lexi Android 安装包" data-alt="qrAlt">
+      <a class="btn-primary" id="directApk" href="https://github.com/Lovis-Log/Lexi/releases/download/v0.2.5-preview/Lexi-v0.2.5-preview.apk" data-i18n="apkAction">直接下载 APK</a>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+  <aside class="bottom-cta-bar mobile-bottom-bar" aria-label="Lexi APK"><div><strong>Lexi v0.2.5-preview</strong><small data-i18n="mobileRelease">Android 8.0+ · 10.0 MB</small></div><button class="btn-primary" id="downloadBtnBar" type="button" data-i18n="navDownload">下载 APK</button></aside>
+
+  <script src="./assets/copy.js" defer></script>
+  <script src="./assets/phone.js" defer></script>
+  <script src="./assets/site.js" defer></script>
+</body>
+</html>

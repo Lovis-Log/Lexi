@@ -30,6 +30,15 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 在 **设置 → 词库导出与备份** 中可以导出包含词库和复习进度的 JSON 备份，或导出按中英文和类型分组的 A4 PDF。PDF 包含双语释义、场景例句和同境表达。导入 JSON 会添加缺失的卡片并保留已有卡片。
 
+## 官网
+
+[访问 Lexi 官网](https://lexi-app-5uz.pages.dev)
+
+官网源码在 `website` 目录。打开 `website/index.html` 可本地预览。
+Cloudflare Pages 的发布目录为 `website`，无需构建。
+
+APK 由 GitHub Releases 提供。发布新版本后，同步更新官网的版本、APK 直链和下载二维码。
+
 ## 本地构建
 
 需要 JDK 17、Android SDK Platform 36 和 Android SDK Build Tools 35.0.0。可用 Android Studio 打开项目，也可在仓库根目录运行 Gradle Wrapper。
