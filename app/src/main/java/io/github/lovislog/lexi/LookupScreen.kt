@@ -8,6 +8,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,10 +62,15 @@ internal fun LookupSearchBar(
     suggestions: List<SearchSuggestion>,
     onSearch: (SearchSuggestion?) -> Unit,
     onCamera: () -> Unit,
+    onContextFocused: (Boolean) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
     var showContext by key(contextVersion) { rememberSaveable { mutableStateOf(context.isNotBlank()) } }
+    val queryInteractions = remember { MutableInteractionSource() }
+    val queryFocused by queryInteractions.collectIsFocusedAsState()
+    val reportQueryFocus by rememberUpdatedState(onQueryFocused)
+    LaunchedEffect(queryFocused) { reportQueryFocus(queryFocused) }
     val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     val queryLabel = tr("要查的词句", "Word or expression")
@@ -100,12 +107,12 @@ internal fun LookupSearchBar(
                             }
                         },
                         modifier = Modifier.fillMaxWidth().focusRequester(queryFocus)
-                            .onFocusChanged { onQueryFocused(it.isFocused) }
                             .semantics { if (active) contentDescription = queryLabel },
                         enabled = active,
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                         cursorBrush = SolidColor(colors.primary),
+                        interactionSource = queryInteractions,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                         decorationBox = { input ->
@@ -165,7 +172,10 @@ internal fun LookupSearchBar(
             modifier = Modifier.padding(top = 7.dp),
         )
         AnimatedVisibility(showContext) {
-            LookupContextField(context, onContext, Modifier.padding(top = 8.dp).focusRequester(contextFocus))
+            LookupContextField(
+                context, onContext, Modifier.padding(top = 8.dp).focusRequester(contextFocus)
+                    .onFocusChanged { onContextFocused(it.hasFocus) },
+            )
         }
     }
 }
@@ -272,25 +282,6 @@ private fun LookupContextField(
         maxLines = 4,
         enabled = enabled,
     )
-}
-
-@Composable
-internal fun LookupInputHeader(input: LookupInput, onEdit: (() -> Unit)?) {
-    FrostedCard(Modifier.fillMaxWidth(), radius = 22) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val edit = if (onEdit == null) Modifier else Modifier.clickable(
-                onClickLabel = tr("编辑原始输入", "Edit original input"), onClick = onEdit,
-            )
-            Row(edit.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(input.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                if (onEdit != null) Text(tr("编辑", "Edit"), color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelLarge)
-            }
-            if (input.context.isNotBlank()) {
-                ResultCaption(tr("原句或语境", "Source sentence or context"), input.context)
-            }
-        }
-    }
 }
 
 @Composable
