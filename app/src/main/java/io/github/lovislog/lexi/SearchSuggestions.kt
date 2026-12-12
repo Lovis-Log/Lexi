@@ -97,7 +97,8 @@ internal class SearchDictionary(entries: List<SearchWord>) {
     }
 
     private fun knows(text: String): Boolean =
-        text in byText || text in ProtectedColloquialisms || stems(text).any { it in byText }
+        text in byText || text in ProtectedColloquialisms || text in CommonIrregularForms ||
+            stems(text).any { it in byText }
 
     private fun prefixMatches(text: String): List<SearchWord> {
         var node = prefixes
@@ -157,6 +158,20 @@ private fun briefGloss(text: String): String = text.lineSequence().firstOrNull()
 internal val ProtectedColloquialisms = setOf(
     "ain't", "coulda", "dunno", "gimme", "gonna", "gotta", "imma", "kinda", "lemme", "lotta",
     "nah", "nope", "outta", "shoulda", "sorta", "tbh", "tho", "thru", "wanna", "whatcha", "woulda", "y'all", "yep",
+)
+
+private val CommonIrregularForms = setOf(
+    "am", "are", "is", "was", "were", "been", "has", "had", "did", "done",
+    "began", "begun", "bent", "bit", "bitten", "blew", "blown", "bought", "broke", "broken", "brought", "built",
+    "caught", "chose", "chosen", "came", "cut", "dealt", "drew", "drawn", "drank", "drunk", "drove", "driven",
+    "ate", "eaten", "fell", "fallen", "felt", "fled", "flew", "flown", "forgot", "forgotten", "found", "froze", "frozen",
+    "gave", "given", "got", "gotten", "grew", "grown", "heard", "held", "hid", "hidden", "hit", "hurt",
+    "kept", "knew", "known", "laid", "led", "left", "lent", "lit", "lost", "made", "meant", "met",
+    "paid", "put", "ran", "rode", "ridden", "rose", "risen", "said", "sang", "sung", "sat", "saw", "seen",
+    "sent", "shook", "shaken", "shot", "shown", "shut", "slept", "sold", "spoke", "spoken", "spent", "stood",
+    "stole", "stolen", "struck", "stuck", "swam", "swum", "swept", "taught", "thought", "took", "taken",
+    "threw", "thrown", "told", "tore", "torn", "understood", "woke", "woken", "went", "gone", "wore", "worn",
+    "won", "wrote", "written", "children", "feet", "geese", "men", "mice", "teeth", "women",
 )
 
 internal fun String.searchKey(): String = trim().replace('’', '\'').lowercase(Locale.ROOT).replace(Spaces, " ")

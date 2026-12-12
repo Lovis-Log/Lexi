@@ -278,6 +278,25 @@ private fun LookupContextField(
 }
 
 @Composable
+internal fun LookupInputHeader(input: LookupInput, onEdit: (() -> Unit)?) {
+    FrostedCard(Modifier.fillMaxWidth(), radius = 22) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val edit = if (onEdit == null) Modifier else Modifier.clickable(
+                onClickLabel = tr("编辑原始输入", "Edit original input"), onClick = onEdit,
+            )
+            Row(edit.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(input.text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                if (onEdit != null) Text(tr("编辑", "Edit"), color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            if (input.context.isNotBlank()) {
+                ResultCaption(tr("原句或语境", "Source sentence or context"), input.context)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun LookupResultContent(
     state: LookupState,
     cards: List<SavedCard>,
@@ -378,6 +397,9 @@ internal fun LookupExplanation(
                         val syllables = word?.syllables ?: answer.syllables
                         if (syllables.isNotBlank()) Text(syllables, style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurfaceVariant)
+                        word?.lemma?.let { lemma ->
+                            ResultCaption(tr("原型", "Base form"), lemma)
+                        }
                     }
                 }
                 if (onSave != null) Column(horizontalAlignment = Alignment.End) {
@@ -399,8 +421,11 @@ internal fun LookupExplanation(
             }
 
             when {
-                translation != null ->
-                    ResultCaption(translation.primaryTranslation.tone, translation.primaryTranslation.explanationZh)
+                translation != null -> {
+                    val primary = translation.primaryTranslation
+                    if (primary.tone.isNotBlank()) ResultPill(primary.tone)
+                    ResultCaption(tr("为什么这样说", "Why this fits"), primary.explanationZh)
+                }
                 englishSentence != null || result.subType == LibrarySubType.SENTENCE -> {
                     val typos = englishSentence?.typos.orEmpty()
                     if (typos.isNotEmpty()) MeaningSummary(tr("拼写提示", "Spelling suggestions")) {
@@ -441,7 +466,11 @@ internal fun LookupExplanation(
                     ).padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
-            if (translation == null && englishSentence == null) Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            val contextualCandidates = chineseTerm && answer.analysisVersion >= LookupSchemaVersion &&
+                word?.englishEquivalents.orEmpty().any { it.usageLabelZh.isNotBlank() || it.nuanceZh.isNotBlank() }
+            if (translation == null && englishSentence == null && !contextualCandidates) Column(
+                Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
                 ResultSectionLabel(tr("双语释义 · ENGLISH & 中文", "BILINGUAL DEFINITIONS · ENGLISH & 中文"))
                 if (answer.senses.isEmpty()) {
                     Text(answer.usageEn, style = MaterialTheme.typography.bodyMedium)
@@ -457,10 +486,13 @@ internal fun LookupExplanation(
                             }
                             Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(sense.zh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                            sense.example?.let { ResultExample(it.en, it.zh, it.clickableSegments, onLookup) }
                         }
                     }
                 }
             }
+
+            word?.culturalNoteZh?.let { ResultCaption(tr("文化背景", "Cultural background"), it) }
 
             if (answer.examples.isNotEmpty()) {
                 Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -566,13 +598,14 @@ private fun ChineseEquivalentCards(
     onLookup: (LookupInput) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    equivalents.forEach { candidate ->
+    equivalents.forEachIndexed { index, candidate ->
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             color = colors.primaryContainer.copy(alpha = 0.35f),
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (index == 0) ResultSectionLabel(tr("首选表达", "Recommended expression"))
                 Text(
                     candidate.en,
                     Modifier.fillMaxWidth().clickable(onClickLabel = tr("查这个英文表达", "Look up this expression")) {
@@ -593,6 +626,7 @@ private fun ChineseEquivalentCards(
                 if (candidate.nuanceZh.isNotBlank()) {
                     Text(candidate.nuanceZh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
+                candidate.example?.let { ResultExample(it.en, it.zh, it.clickableSegments, onLookup) }
             }
         }
     }

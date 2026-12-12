@@ -181,6 +181,7 @@ private fun vocabularyCard(result: LookupResult): PdfBlock {
                 val ipa = phonetics(word?.phonetics?.us.orEmpty().ifBlank { answer.ipaUs.ifBlank { answer.ipa } },
                     word?.phonetics?.uk.orEmpty().ifBlank { answer.ipaUk })
                 if (ipa.isNotBlank()) line(ipa, size = 9.5f, color = Secondary, gap = 1f)
+                word?.lemma?.let { line("原型  $it", size = 9.5f, color = Secondary, gap = 1f) }
             }
         }
         place(head, 0f, 0f)
@@ -208,7 +209,12 @@ private fun vocabularyCard(result: LookupResult): PdfBlock {
                 setSpan(ForegroundColorSpan(Secondary), number.length + en.length + 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             line(numbered, gap = if (index == 0) 0f else 3f)
+            sense.example?.let {
+                line(it.en, size = 9.5f, gap = 1f)
+                line(it.zh, size = 9f, color = Secondary)
+            }
         }
+        word?.culturalNoteZh?.let { line("文化背景  $it", size = 9.5f, color = Secondary, gap = 4f) }
 
         height += 7f
         val exampleBox = PdfBlock(width - 16f).apply {
@@ -250,6 +256,10 @@ private fun PdfBlock.candidateGrid(candidates: List<EnglishEquivalent>) {
                 val ipa = phonetics(candidate.phoneticUs, candidate.phoneticUk)
                 if (ipa.isNotBlank()) line(ipa, size = 9f, color = Secondary, gap = 1f)
                 if (candidate.nuanceZh.isNotBlank()) line(candidate.nuanceZh, size = 10f, gap = 1f)
+                candidate.example?.let {
+                    line(it.en, size = 9.5f, gap = 1f)
+                    line(it.zh, size = 9f, color = Secondary)
+                }
             }
         }
         val tileHeight = tiles.maxOf { it.height } + 12f

@@ -68,6 +68,8 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     val notice = mutableNotice.asStateFlow()
     private val mutableWorking = MutableStateFlow(false)
     val working = mutableWorking.asStateFlow()
+    private val mutableRefreshProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val refreshProgress = mutableRefreshProgress.asStateFlow()
 
     val cards = repository.cards.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -192,6 +194,39 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableNotice.value = LocalizedText("已删除 $count 张卡片", "Deleted $count cards")
     }
 
+    fun saveCardNote(id: String, note: String) = action {
+        if (repository.updateNote(id, note)) {
+            mutableNotice.value = LocalizedText("已保存备注", "Note saved")
+        }
+    }
+
+    fun refreshCards(ids: List<String>) = action {
+        val selected = ids.distinct()
+        if (selected.isEmpty()) return@action
+        var updated = 0
+        var failed = 0
+        try {
+            for ((index, id) in selected.withIndex()) {
+                mutableRefreshProgress.value = (index + 1) to selected.size
+                try {
+                    if (repository.refreshCard(id)) updated++
+                } catch (failure: LookupFailure) {
+                    if (selected.size == 1 || (failure.opensSettings && updated == 0)) throw failure
+                    failed++
+                } catch (failure: IOException) {
+                    if (selected.size == 1) throw failure
+                    failed++
+                }
+            }
+            mutableNotice.value = if (failed > 0) LocalizedText(
+                "已更新 $updated 张，$failed 张更新失败，原解析已保留。",
+                "Updated $updated cards. $failed failed and kept their original analyses.",
+            ) else LocalizedText("已更新 $updated 张卡片的解析", "Updated $updated card analyses")
+        } finally {
+            mutableRefreshProgress.value = null
+        }
+    }
+
     fun fetchModels(base: String, key: String, openPicker: Boolean = false) =
         providerAction(LocalizedText("正在获取模型…", "Fetching models…")) {
             val models = application.lookupService.listModels(settings.draft(base, "", key))
@@ -203,9 +238,9 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-    fun saveProvider(base: String, model: String, key: String) =
+    fun saveProvider(base: String, model: String, key: String, reasoning: ReasoningEffort) =
         providerAction(LocalizedText("正在测试模型的 JSON 响应…", "Testing the model’s JSON response…")) {
-            val candidate = settings.draft(base, model, key)
+            val candidate = settings.draft(base, model, key, reasoning)
             if (candidate.model.isBlank()) throw LookupFailure("请先选择模型。", "Choose a model first.")
             application.lookupService.verifyProvider(candidate)
             mutableProvider.value = settings.save(candidate)
@@ -247,8 +282,25 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableNotice.value = LocalizedText("已导出 $count 张卡片", "Exported $count cards")
     }
 
-    fun exportPdf(uri: Uri) = action {
-        val count = repository.exportPdf(uri)
+    private var pendingPdfIds: List<String> = emptyList()
+
+    fun preparePdfExport(ids: List<String>) {
+        pendingPdfIds = ids
+    }
+
+    fun finishPdfExport(uri: Uri?) {
+        val ids = pendingPdfIds
+        pendingPdfIds = emptyList()
+        if (uri == null) return
+        if (ids.isEmpty()) {
+            showNotice(LocalizedText("请重新选择要导出的词卡。", "Select the cards to export again."))
+            return
+        }
+        exportPdf(uri, ids)
+    }
+
+    private fun exportPdf(uri: Uri, ids: List<String>) = action {
+        val count = repository.exportPdf(uri, ids)
         mutableNotice.value = LocalizedText("已导出 $count 张卡片至 PDF", "Exported $count cards to PDF")
     }
 

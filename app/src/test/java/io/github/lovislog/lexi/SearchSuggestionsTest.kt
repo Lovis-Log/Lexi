@@ -39,6 +39,13 @@ class SearchSuggestionsTest {
     }
 
     @Test
+    fun commonIrregularFormsAreSentForLookupAsEntered() {
+        for (typed in listOf("went", "taken", "wrote", "made up", "children")) {
+            assertNull(typed, dictionary.spelling(LookupInput(typed)))
+        }
+    }
+
+    @Test
     fun similarlyRankedCandidatesRequireAnExplicitChoice() {
         val terms = listOf("house", "hose", "huge").mapIndexed { i, word -> SearchWord(word, "", 3000 + i) }
         val hint = requireNotNull(SearchDictionary(terms).spelling(LookupInput("huse")))

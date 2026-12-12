@@ -91,7 +91,6 @@ class LookupTest {
             LookupState.Ready(
                 LookupResult(input, Explanation(LookupIntent.UNDERSTAND, ContentKind.WORD, input.text, "释义", "Usage.")),
             ),
-            0,
         )
         val source = location(LookupInput("ship"))
         val first = location(LookupInput("harbor"))

@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val DefaultBaseUrl = "https://api.deepseek.com"
-internal const val LookupSchemaVersion = 6
+internal const val LookupSchemaVersion = 7
 
 internal open class LookupFailure(
     message: String,
@@ -62,6 +62,9 @@ internal class LookupService(
         .build(),
 ) {
     private val compatibility = ConcurrentHashMap<Pair<HttpUrl, String>, ChatOptions>()
+    private val reasoningClient by lazy {
+        client.newBuilder().callTimeout(180, TimeUnit.SECONDS).readTimeout(150, TimeUnit.SECONDS).build()
+    }
 
     suspend fun listModels(config: ProviderConfig): List<String> {
         val url = modelsEndpoint(config.baseUrl) ?: throw LookupFailure("请输入有效的 HTTPS 接口地址。", "Enter a valid HTTPS endpoint.")
@@ -167,21 +170,29 @@ internal class LookupService(
         prompt: String,
         user: JsonElement,
     ): String {
-        val deepSeek = url.host == "api.deepseek.com" &&
-            (config.model == "deepseek-flash" || config.model.startsWith("deepseek-v4"))
+        val efforts = reasoningOptions(config.baseUrl, config.model)
+        val effort = config.reasoning.takeIf { it in efforts } ?: ReasoningEffort.DEFAULT
+        val thinking = efforts.isNotEmpty() && effort != ReasoningEffort.OFF
+        val tokens = when {
+            effort == ReasoningEffort.MAX -> 65_536
+            thinking -> 32_768
+            else -> 8_192
+        }
         val body = ChatRequest(
             model = config.model,
             messages = listOf(Message("system", JsonPrimitive(prompt)), Message("user", user)),
             response_format = Format("json_object"),
-            temperature = if (options.temperature) 0.4 else null,
-            max_tokens = if (options.completionTokens) null else 8192,
-            max_completion_tokens = if (options.completionTokens) 8192 else null,
-            thinking = if (deepSeek) Format("disabled") else null,
+            temperature = if (options.temperature && !thinking) 0.4 else null,
+            max_tokens = tokens.takeUnless { options.completionTokens },
+            max_completion_tokens = tokens.takeIf { options.completionTokens },
+            thinking = if (effort == ReasoningEffort.OFF) Format("disabled") else null,
+            reasoning_effort = effort.value.takeUnless { effort == ReasoningEffort.OFF },
         )
         val request = authenticated(url, config)
             .post(lexiJson.encodeToString(body).toRequestBody("application/json".toMediaType()))
             .build()
-        val response = execute(request, config.apiKey, 256 * 1024L)
+        val response = if (thinking) execute(request, config.apiKey, 2 * 1024 * 1024L, reasoningClient)
+        else execute(request, config.apiKey, 256 * 1024L)
         return decodeResponse {
             val choice = lexiJson.decodeFromString<ChatResponse>(response).choices.firstOrNull()
                 ?: throw LookupFailure("AI 没有返回答案，可以重试。", "The model returned no answer. Try again.")
@@ -208,15 +219,15 @@ internal class LookupService(
         .header("Authorization", "Bearer ${config.apiKey}")
         .header("Accept", "application/json")
 
-    private suspend fun execute(request: Request, key: String, limit: Long): String =
+    private suspend fun execute(request: Request, key: String, limit: Long, http: OkHttpClient = client): String =
         try {
-            receive(request, key, limit)
+            receive(request, key, limit, http)
         } catch (_: IOException) {
             throw LookupFailure("连接超时或网络不可用，请检查接口地址后重试。", "The network is unavailable or the request timed out. Check the endpoint and try again.")
         }
 
-    private suspend fun receive(request: Request, key: String, limit: Long): String = suspendCancellableCoroutine { continuation ->
-        val call = client.newCall(request)
+    private suspend fun receive(request: Request, key: String, limit: Long, http: OkHttpClient): String = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -322,6 +333,7 @@ private data class ChatRequest(
     val max_tokens: Int? = null,
     val max_completion_tokens: Int? = null,
     val thinking: Format? = null,
+    val reasoning_effort: String? = null,
 )
 
 @Serializable

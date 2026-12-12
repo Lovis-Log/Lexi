@@ -19,13 +19,31 @@ import kotlinx.coroutines.withContext
 
 internal data class ProviderConfig(
     val baseUrl: String, val model: String, val apiKey: String,
+    val reasoning: ReasoningEffort = ReasoningEffort.DEFAULT,
 ) {
     override fun toString() = "ProviderConfig(model=$model)"
 }
 
 internal data class ProviderInfo(
     val baseUrl: String, val model: String, val hasKey: Boolean,
+    val reasoning: ReasoningEffort = ReasoningEffort.DEFAULT,
 )
+
+internal enum class ReasoningEffort(val value: String?) {
+    DEFAULT(null), OFF("none"), MINIMAL("minimal"), LOW("low"), MEDIUM("medium"), HIGH("high"), MAX("max"),
+}
+
+private val openAiReasoningModel = Regex("""gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?""")
+
+internal fun reasoningOptions(base: String, model: String): List<ReasoningEffort> = when (providerRoot(base)?.host) {
+    "api.deepseek.com" -> if (model in setOf("deepseek-flash", "deepseek-v4-pro")) {
+        listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
+    } else emptyList()
+    "api.openai.com" -> if (openAiReasoningModel.matches(model)) {
+        listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+    } else emptyList()
+    else -> emptyList()
+}
 
 internal class ProviderSettings(context: Context) {
     private val store = PreferenceDataStoreFactory.create {
@@ -35,10 +53,12 @@ internal class ProviderSettings(context: Context) {
     private val modelKey = stringPreferencesKey("model")
     private val secretKey = stringPreferencesKey("key_ciphertext")
     private val visionKey = stringPreferencesKey("vision_model")
+    private val reasoningKey = stringPreferencesKey("reasoning_effort")
 
     suspend fun info(): ProviderInfo {
         val prefs = store.data.first()
-        return ProviderInfo(prefs[baseKey] ?: DefaultBaseUrl, prefs[modelKey].orEmpty(), prefs[secretKey] != null)
+        return ProviderInfo(prefs[baseKey] ?: DefaultBaseUrl, prefs[modelKey].orEmpty(), prefs[secretKey] != null,
+            reasoningPreference(prefs[reasoningKey]))
     }
 
     suspend fun config(): ProviderConfig? = withContext(Dispatchers.IO) {
@@ -46,25 +66,28 @@ internal class ProviderSettings(context: Context) {
         val ciphertext = prefs[secretKey] ?: return@withContext null
         val model = prefs[modelKey] ?: return@withContext null
         val key = readKey(ciphertext)
-        ProviderConfig(prefs[baseKey] ?: DefaultBaseUrl, model, key)
+        ProviderConfig(prefs[baseKey] ?: DefaultBaseUrl, model, key, reasoningPreference(prefs[reasoningKey]))
     }
 
-    suspend fun draft(base: String, model: String, apiKey: String): ProviderConfig =
+    suspend fun draft(
+        base: String, model: String, apiKey: String, reasoning: ReasoningEffort = ReasoningEffort.DEFAULT,
+    ): ProviderConfig =
         withContext(Dispatchers.IO) {
         val url = endpoint(base) ?: throw LookupFailure("请输入有效的 HTTPS 接口地址。", "Enter a valid HTTPS endpoint.")
         val name = model.trim()
+        val effort = reasoning.takeIf { it in reasoningOptions(base, name) } ?: ReasoningEffort.DEFAULT
         if (name.length > 150) throw LookupFailure("模型名称过长，请从模型列表选择。", "The model ID is too long. Choose a model from the list.")
         val typed = apiKey.trim()
         if (typed.length > 2048 || typed.any { it.code !in 33..126 }) {
             throw LookupFailure("API Key 含有无效字符。", "The API key contains invalid characters.")
         }
-        if (typed.isNotEmpty()) return@withContext ProviderConfig(base.trim(), name, typed)
+        if (typed.isNotEmpty()) return@withContext ProviderConfig(base.trim(), name, typed, effort)
         val prefs = store.data.first()
         val ciphertext = prefs[secretKey]
         if (ciphertext == null || endpoint(prefs[baseKey] ?: DefaultBaseUrl) != url) {
             throw LookupFailure("首次配置或切换接口时，请填写 API Key。", "Enter an API key when setting up or switching endpoints.")
         }
-        ProviderConfig(base.trim(), name, readKey(ciphertext))
+        ProviderConfig(base.trim(), name, readKey(ciphertext), effort)
     }
 
     suspend fun save(config: ProviderConfig): ProviderInfo = withContext(Dispatchers.IO) {
@@ -72,10 +95,14 @@ internal class ProviderSettings(context: Context) {
             prefs[secretKey] = encrypt(config.apiKey)
             prefs[baseKey] = config.baseUrl
             prefs[modelKey] = config.model
+            prefs[reasoningKey] = config.reasoning.name
             prefs.remove(visionKey)
         }
-        ProviderInfo(config.baseUrl, config.model, hasKey = true)
+        ProviderInfo(config.baseUrl, config.model, hasKey = true, reasoning = config.reasoning)
     }
+
+    private fun reasoningPreference(value: String?): ReasoningEffort =
+        ReasoningEffort.entries.firstOrNull { it.name == value } ?: ReasoningEffort.DEFAULT
 
     private fun readKey(ciphertext: String): String = try {
         decrypt(ciphertext)

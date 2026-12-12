@@ -30,6 +30,7 @@ data class EnglishEquivalent(
     val pos: String = "",
     @SerialName("usage_label_zh") val usageLabelZh: String = "",
     @SerialName("nuance_zh") val nuanceZh: String = "",
+    val example: Example? = null,
 )
 
 @Serializable
@@ -57,6 +58,8 @@ data class WordAnalysis(
     @SerialName("source_zh") val sourceZh: String? = null,
     @SerialName("english_equivalents") val englishEquivalents: List<EnglishEquivalent> = emptyList(),
     @SerialName("sub_type") val chineseSubType: String? = null,
+    val lemma: String? = null,
+    @SerialName("cultural_note_zh") val culturalNoteZh: String? = null,
 ) {
     internal fun isValid() = invalidField() == null
 
@@ -352,15 +355,19 @@ private fun LookupInput.decodeWord(
     val raw = lexiJson.decodeFromJsonElement<WordAnalysis>(JsonObject(data))
     raw.invalidField()?.let { throw AnalysisFormatFailure(it) }
     val chinese = type == "zh_term"
+    val lemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
+    if (!chinese) {
+        val missingExample = raw.definitions.indexOfFirst { it.example?.usableExample() == null }
+        if (missingExample >= 0) throw AnalysisFormatFailure("definitions[$missingExample].example")
+        if (lemma == null) throw AnalysisFormatFailure("lemma")
+    }
     val candidates = raw.englishEquivalents.filter { LookupInput(it.en).isValid() && !it.en.containsHan() }
-        .distinctBy { it.en.lowercase() }.take(3)
+        .distinctBy { it.en.lowercase() }.take(3).map { it.copy(example = it.example?.usableExample()) }
     val equivalents = if (chinese) candidates.ifEmpty {
         listOf(EnglishEquivalent(word, raw.phonetics.us, raw.phonetics.uk, raw.posTags.firstOrNull().orEmpty()))
     } else emptyList()
     val head = equivalents.firstOrNull()?.en ?: word
-    val examples = raw.contextExamples.map {
-        it.copy(ttsText = it.ttsText.ifBlank { it.en }, clickableSegments = it.clickableSegments.alignedWith(it.en))
-    }
+    val examples = raw.contextExamples.mapNotNull(Example::usableExample)
     val firstExample = examples.firstOrNull()
     val card = raw.reviewCardSummary
     val hasRecognitionExample = card.recognitionFrontExampleEn.isNotBlank() && card.recognitionFrontExampleZh.isNotBlank()
@@ -374,7 +381,10 @@ private fun LookupInput.decodeWord(
     return raw.copy(
         word = head, ttsText = if (head == word) raw.ttsText.ifBlank { head } else head,
         wordSegments = raw.wordSegments.alignedWith(head),
+        definitions = raw.definitions.map { it.copy(example = it.example?.usableExample()) },
         contextExamples = examples,
+        lemma = lemma,
+        culturalNoteZh = raw.culturalNoteZh?.trim()?.takeIf { it.isNotBlank() && it.length <= 600 },
         collocations = raw.collocations.map {
             it.copy(ttsText = it.ttsText.ifBlank { it.exampleEn }, clickableSegments = it.clickableSegments.alignedWith(it.exampleEn))
         },
@@ -395,6 +405,11 @@ private fun LookupInput.decodeWord(
         ),
     )
 }
+
+private fun Example.usableExample(): Example? =
+    takeIf { en.isNotBlank() && zh.isNotBlank() && en.length <= 500 && zh.length <= 500 }?.copy(
+        ttsText = ttsText.ifBlank { en }, clickableSegments = clickableSegments.alignedWith(en),
+    )
 
 private fun LookupInput.decodeChineseSentence(
     payload: JsonObject, schema: JsonObject, data: MutableMap<String, JsonElement>,
@@ -492,9 +507,13 @@ private fun JsonElement.schemaIssue(schema: JsonElement, path: String): String? 
             val issue = schema.entries.firstNotNullOfOrNull { (key, shape) ->
                 val field = if (path.isEmpty()) key else "$path.$key"
                 val value = get(key)
-                if (value == null) field else value.schemaIssue(shape, field)
+                when {
+                    key == "example" && (value == null || value == JsonNull) -> null
+                    value == null -> field
+                    else -> value.schemaIssue(shape, field)
+                }
             }
-            issue ?: label.takeIf { keys.size != schema.keys.size }
+            issue ?: label.takeIf { keys.any { it !in schema } }
         }
         is JsonArray -> {
             if (this !is JsonArray) return label

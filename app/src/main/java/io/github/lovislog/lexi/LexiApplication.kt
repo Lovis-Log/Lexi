@@ -9,7 +9,7 @@ class LexiApplication : Application() {
     internal val lookupService by lazy { LookupService() }
     internal val repository by lazy {
         val database = Room.databaseBuilder(this, LexiDatabase::class.java, "lexi.db")
-            .addMigrations(LexiMigration1To2, LexiMigration2To3)
+            .addMigrations(LexiMigration1To2, LexiMigration2To3, LexiMigration3To4)
             .build()
         LexiRepository(database, settings, contentResolver, lookupService)
     }

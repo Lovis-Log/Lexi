@@ -75,6 +75,7 @@ private data class PageContent(
     val history: Boolean,
     val resultVisit: Int?,
     val photo: Boolean,
+    val stateKey: String,
 )
 
 internal fun screenSlide(forward: Boolean, layoutDirection: LayoutDirection): ContentTransform {
@@ -90,7 +91,6 @@ internal data class AppLocation(
     val query: String,
     val context: String,
     val lookup: LookupState,
-    val scroll: Int,
     val resultOpen: Boolean = lookup != LookupState.Idle,
     val checkSpelling: Boolean = false,
     val spelling: SearchSpelling? = null,
@@ -120,6 +120,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     var query by rememberSaveable { mutableStateOf("") }
     var context by rememberSaveable { mutableStateOf("") }
     var contextVersion by rememberSaveable { mutableIntStateOf(0) }
+    var editingLookup by rememberSaveable { mutableStateOf(false) }
     var resultOpen by rememberSaveable { mutableStateOf(false) }
     var checkSpelling by rememberSaveable { mutableStateOf(false) }
     var composerAtTop by rememberSaveable { mutableStateOf(false) }
@@ -130,8 +131,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     var confirmExit by rememberSaveable { mutableStateOf(false) }
     val backStack = model.backStack
     var lookupVisit by rememberSaveable { mutableIntStateOf(0) }
-    var scrollStart by rememberSaveable { mutableIntStateOf(0) }
-    val lookupScroll = rememberSaveable(lookupVisit, saver = ScrollState.Saver) { ScrollState(scrollStart) }
+    val lookupScroll = rememberSaveable(lookupVisit, saver = ScrollState.Saver) { ScrollState(0) }
     val lookup by model.lookup.collectAsStateWithLifecycle()
     val spelling by model.spelling.collectAsStateWithLifecycle()
     val personalSearch by model.personalSearch.collectAsStateWithLifecycle()
@@ -139,11 +139,24 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     val history by model.history.collectAsStateWithLifecycle()
     val reviewSession by model.reviewSession.collectAsStateWithLifecycle()
     val working by model.working.collectAsStateWithLifecycle()
+    val refreshProgress by model.refreshProgress.collectAsStateWithLifecycle()
     val notice by model.notice.collectAsStateWithLifecycle()
     val appearance = LocalAppearance.current
     val snackbar = remember { SnackbarHostState() }
     val pageState = rememberSaveableStateHolder()
+    var pageVisits by rememberSaveable { mutableStateOf(IntArray(Page.entries.size + 1)) }
     val layoutDirection = LocalLayoutDirection.current
+
+    fun pageKey(destination: Page, history: Boolean = false): String {
+        val index = if (history) Page.entries.size else destination.ordinal
+        return "$index:${pageVisits[index]}"
+    }
+
+    fun resetPage(destination: Page, history: Boolean = false) {
+        pageState.removeState(pageKey(destination, history))
+        val index = if (history) Page.entries.size else destination.ordinal
+        pageVisits = pageVisits.copyOf().also { it[index]++ }
+    }
 
 
     fun runLookup() {
@@ -162,7 +175,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
             model.clearNotice()
         }
     }
-    fun location() = AppLocation(page, historyOpen, openAi, query, context, lookup, lookupScroll.value, resultOpen,
+    fun location() = AppLocation(page, historyOpen, openAi, query, context, lookup, resultOpen,
         checkSpelling, spelling)
 
     fun rememberLocation(from: AppLocation = location()) {
@@ -171,8 +184,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         backStack.add(from)
     }
 
-    fun resetLookupScroll(position: Int = 0) {
-        scrollStart = position
+    fun resetLookupScroll() {
         lookupVisit++
     }
 
@@ -182,6 +194,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     }
 
     fun closeHistory() {
+        if (historyOpen) resetPage(Page.LOOKUP, history = true)
         navigationForward = false
         historyOpen = false
         managingHistory = false
@@ -196,39 +209,60 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     fun restoreLocation(previous: AppLocation) {
         val current = location()
         navigateTo(if (previous.page == Page.REVIEW && !appearance.reviewEnabled) Page.LOOKUP else previous.page, back = true)
+        resetPage(page, previous.historyOpen)
         historyOpen = previous.historyOpen
         openAi = previous.openAi
-        query = previous.query
-        context = previous.context
+        query = previous.query.takeIf { previous.resultOpen }.orEmpty()
+        context = previous.context.takeIf { previous.resultOpen }.orEmpty()
+        contextVersion++
         resultOpen = previous.resultOpen
         checkSpelling = previous.checkSpelling
-        if (page == Page.LOOKUP && !historyOpen && !resultOpen) centerLookupHome()
-        if (current.lookup != previous.lookup || current.scroll != previous.scroll) {
-            resetLookupScroll(previous.scroll)
+        editingLookup = false
+        managingHistory = false
+        managingLibrary = false
+        resetLookupScroll()
+        if (resultOpen) {
+            val sameRequest = current.resultOpen && current.query == query && current.context == context
+            if (!sameRequest) {
+                if (previous.lookup == LookupState.Loading) runLookup()
+                else model.restoreLookup(previous.lookup, previous.spelling)
+            }
+        } else if (!historyOpen) {
+            centerLookupHome()
         }
-        model.restoreLookup(previous.lookup, previous.spelling)
-        if (previous.resultOpen && previous.lookup == LookupState.Loading && query.isNotBlank()) runLookup()
     }
 
     fun closeResult() {
         navigationForward = false
         resultOpen = false
+        editingLookup = false
         checkSpelling = false
         query = ""
         context = ""
         contextVersion++
         resetLookupScroll()
-        model.clearLookup()
         centerLookupHome()
     }
 
     fun goBack() {
         if (page == Page.LIBRARY && managingLibrary) {
             managingLibrary = false
+            resetPage(Page.LIBRARY)
             return
         }
         if (historyOpen) {
-            if (managingHistory) managingHistory = false else closeHistory()
+            if (managingHistory) managingHistory = false else {
+                closeHistory()
+                resetPage(Page.LOOKUP)
+                closeResult()
+            }
+            return
+        }
+        if (page != Page.LOOKUP && !openAi) {
+            backStack.clear()
+            navigateTo(Page.LOOKUP, back = true)
+            resetPage(Page.LOOKUP)
+            closeResult()
             return
         }
         val previous = backStack.removeLastOrNull()
@@ -236,12 +270,13 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
             restoreLocation(previous)
         } else if (page != Page.LOOKUP) {
             navigateTo(Page.LOOKUP, back = true)
+            resetPage(Page.LOOKUP)
             openAi = false
-            if (resultOpen) closeResult() else centerLookupHome()
+            closeResult()
         } else if (resultOpen) {
             closeResult()
         } else if (composerAtTop) {
-            centerLookupHome()
+            closeResult()
         } else {
             confirmExit = true
         }
@@ -262,6 +297,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         context = input.context
         historyOpen = false
         resultOpen = true
+        editingLookup = false
         checkSpelling = checkOriginalSpelling
         resetLookupScroll()
         runLookup()
@@ -311,14 +347,17 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 ) {
                     FloatingNavigation(page, appearance.reviewEnabled) { selected ->
                         if (selected == Page.LOOKUP) {
-                            backStack.clear()
+                            if (page == Page.LOOKUP || !resultOpen) {
+                                backStack.clear()
+                                resetPage(Page.LOOKUP)
+                                closeResult()
+                            }
                             closeHistory()
                             openAi = false
-                            if (resultOpen) closeResult()
                             navigateTo(Page.LOOKUP, fromTab = true)
                         } else if (selected != page || historyOpen) {
-                            backStack.clear()
-                            historyOpen = false
+                            if (!resultOpen) backStack.clear()
+                            closeHistory()
                             openAi = false
                             navigateTo(selected, fromTab = true)
                         }
@@ -330,6 +369,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 page, history = page == Page.LOOKUP && historyOpen,
                 resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && !showPhotos },
                 photo = showPhotos,
+                stateKey = pageKey(page, page == Page.LOOKUP && historyOpen),
             )
             AnimatedContent(
                 targetState = content,
@@ -352,7 +392,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                         },
                         onComplete = {
                             model.photoOrigin?.let {
-                                rememberLocation(it.copy(query = "", context = "", lookup = LookupState.Idle))
+                                rememberLocation(it.copy(query = "", context = "", lookup = LookupState.Idle, resultOpen = false))
                             }
                             (lookup as? LookupState.Ready)?.result?.input?.let { input ->
                                 query = input.text
@@ -384,10 +424,12 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                         val scroll = remember { lookupScroll }
                         var lastLookup by remember { mutableStateOf(lookup) }
                         var lastSpelling by remember { mutableStateOf(spelling) }
+                        var lastInput by remember { mutableStateOf(LookupInput(query, context)) }
                         val active = shown == content
                         if (active) SideEffect {
                             lastLookup = lookup
                             lastSpelling = spelling
+                            lastInput = LookupInput(query, context)
                         }
                         val displayedLookup = if (active) lookup else lastLookup
                         Column(modifier.fillMaxHeight().padding(horizontal = 18.dp)) {
@@ -396,6 +438,23 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                 Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
+                                val input = if (active) LookupInput(query, context) else lastInput
+                                if (input.text.isNotBlank()) {
+                                    if (active && editingLookup) {
+                                        var draftQuery by rememberSaveable { mutableStateOf(input.text) }
+                                        var draftContext by rememberSaveable { mutableStateOf(input.context) }
+                                        SelectionLookupForm(
+                                            draftQuery, draftContext, loading = false,
+                                            onQuery = { draftQuery = it }, onContext = { draftContext = it },
+                                            onSearch = { openResult(LookupInput(draftQuery, draftContext).normalized(), true) },
+                                        )
+                                        TextButton(onClick = { editingLookup = false }) { Text(tr("取消编辑", "Cancel editing")) }
+                                    } else {
+                                        LookupInputHeader(input, onEdit = if (active && displayedLookup != LookupState.Loading) {
+                                            { editingLookup = true }
+                                        } else null)
+                                    }
+                                }
                                 (if (active) spelling else lastSpelling)?.let { hint ->
                                     SearchSpellingNotice(hint, displayedLookup == LookupState.Loading) {
                                         if (active) lookupAgain(it)
@@ -410,11 +469,11 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                             }
                         }
                     }
-                    shown.history -> pageState.SaveableStateProvider("History") {
+                    shown.history -> pageState.SaveableStateProvider(shown.stateKey) {
                         HistoryPage(modifier, history, working, managingHistory, { managingHistory = it },
                             ::goBack, ::lookupAgain, model::deleteHistory, model::clearHistory)
                     }
-                    else -> pageState.SaveableStateProvider(shown.page.name) {
+                    else -> pageState.SaveableStateProvider(shown.stateKey) {
                         when (shown.page) {
                             Page.LOOKUP ->
                                 LookupHome(
@@ -433,7 +492,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                     onContext = { context = it },
                                     onSearch = { candidate ->
                                         val input = LookupInput(candidate?.text ?: query, context).normalized()
-                                        rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle))
+                                        rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle, resultOpen = false))
                                         contextVersion++
                                         openResult(input, checkOriginalSpelling = candidate == null)
                                     },
@@ -452,13 +511,10 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                 model::syncReviewSession, model::focusReviewCard, model::rate, ::lookupAgain,
                                 pageActive = shown == content)
                             Page.LIBRARY -> LibraryPage(
-                                modifier, cards, working, managingLibrary, shown == content, { managingLibrary = it },
-                                model::setPaused, model::deleteCards, ::lookupAgain,
-                            ) {
-                                rememberLocation()
-                                closeResult()
-                                navigateTo(Page.LOOKUP)
-                            }
+                                modifier, cards, working, managingLibrary, shown == content, { if (it) managingLibrary = true else goBack() },
+                                model::setPaused, model::deleteCards, ::lookupAgain, model::saveCardNote, model::refreshCards,
+                                refreshProgress,
+                            )
                             Page.SETTINGS -> SettingsPage(modifier, model, openAi)
                         }
                     }

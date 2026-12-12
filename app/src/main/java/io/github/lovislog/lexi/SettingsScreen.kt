@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.triStateToggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -22,6 +24,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
@@ -32,6 +36,8 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     val config by model.provider.collectAsStateWithLifecycle()
     val form by model.providerForm.collectAsStateWithLifecycle()
     val working by model.working.collectAsStateWithLifecycle()
+    val cards by model.cards.collectAsStateWithLifecycle()
+    var choosePdf by rememberSaveable { mutableStateOf(false) }
     val appearance = LocalAppearance.current
     val secret by model.providerSecret.collectAsStateWithLifecycle()
     val keyDraft by model.providerKeyDraft.collectAsStateWithLifecycle()
@@ -42,7 +48,7 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
         it?.let(model::export)
     }
     val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
-        it?.let(model::exportPdf)
+        model.finishPdfExport(it)
     }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::restore)
@@ -118,7 +124,7 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(enabled = !working, onClick = { saveFile.launch("Lexi-backup.json") },
                     modifier = Modifier.weight(1f)) { Text(tr("导出 JSON", "Export JSON")) }
-                OutlinedButton(enabled = !working, onClick = { savePdf.launch("Lexi-vocabulary.pdf") },
+                OutlinedButton(enabled = !working && cards.isNotEmpty(), onClick = { choosePdf = true },
                     modifier = Modifier.weight(1f)) { Text(tr("导出 PDF", "Export PDF")) }
             }
             TextButton(enabled = !working, onClick = { openFile.launch(arrayOf("application/json", "text/plain")) }) {
@@ -161,6 +167,74 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
         }
         FoldingCard(tr("关于 Lexi", "About Lexi")) { AboutLexi() }
     }
+    if (choosePdf) PdfCardPicker(cards, onClose = { choosePdf = false }) { ids ->
+        choosePdf = false
+        model.preparePdfExport(ids)
+        savePdf.launch("Lexi-vocabulary.pdf")
+    }
+}
+
+@Composable
+private fun PdfCardPicker(cards: List<SavedCard>, onClose: () -> Unit, onExport: (List<String>) -> Unit) {
+    var selectedIds by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val allIds = remember(cards) { cards.mapTo(linkedSetOf(), SavedCard::id) }
+    val selected = remember(selectedIds, allIds) { selectedIds.toSet().intersect(allIds) }
+    val groups = remember(cards) { cards.groupBy { localDay(it.savedAt) } }
+    val dates = rememberDateAccordion()
+    fun toggle(ids: Set<String>) {
+        selectedIds = ArrayList(if (selected.containsAll(ids)) selected - ids else selected + ids)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(tr("选择要导出的词卡", "Select cards to export")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val allState = when {
+                    selected.isEmpty() -> ToggleableState.Off
+                    selected.containsAll(allIds) -> ToggleableState.On
+                    else -> ToggleableState.Indeterminate
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).triStateToggleable(
+                    allState, enabled = allIds.isNotEmpty(), role = Role.Checkbox, onClick = { toggle(allIds) },
+                ), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TriStateCheckbox(allState, onClick = null)
+                    Text(tr("全选 (${cards.size})", "Select all (${cards.size})"))
+                }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                    groups.forEach { (day, entries) ->
+                        val ids = entries.mapTo(linkedSetOf(), SavedCard::id)
+                        item(key = "select-$day") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    DateGroupHeading(day, entries.size, dates.isExpanded(day)) { dates.toggle(day) }
+                                }
+                                TextButton(onClick = { toggle(ids) }) {
+                                    Text(if (selected.containsAll(ids)) tr("取消全选", "Deselect day")
+                                        else tr("全选当天", "Select day"))
+                                }
+                            }
+                        }
+                        if (dates.isExpanded(day)) items(entries, key = SavedCard::id) { card ->
+                            val checked = card.id in selected
+                            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                .toggleable(checked, role = Role.Checkbox) { toggle(setOf(card.id)) },
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked, onCheckedChange = null)
+                                Text(card.result.input.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = selected.isNotEmpty(), onClick = { onExport(selected.toList()) }) {
+                Text(tr("导出所选 (${selected.size})", "Export selected (${selected.size})"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text(tr("取消", "Cancel")) } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -183,6 +257,12 @@ private fun ProviderForm(
     var keyVisible by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val canAuthenticate = base.isNotBlank() && apiKey.isNotBlank()
+    val draftEndpoint = endpoint(base)
+    var reasoning by rememberSaveable(draftEndpoint?.toString(), model, config.reasoning) {
+        mutableStateOf(config.reasoning.takeIf {
+            draftEndpoint == endpoint(config.baseUrl) && model == config.model
+        } ?: ReasoningEffort.DEFAULT)
+    }
     if (config.hasKey) {
         Text(
             tr("当前配置已保存 · ${config.model}", "Configuration saved · ${config.model}"),
@@ -224,14 +304,14 @@ private fun ProviderForm(
         enabled = !form.busy && canAuthenticate,
         onClick = {
             focus.clearFocus()
-            app.fetchModels(base, apiKey)
+            app.fetchModels(base, apiKey, openPicker = true)
         },
     ) { Text(tr("获取模型", "Fetch models")) }
     OutlinedCard(
         onClick = {
             focus.clearFocus()
-            if (form.models.isEmpty()) app.fetchModels(base, apiKey, openPicker = true)
-            else app.setModelPicker(true)
+            app.setModelPicker(!form.showPicker)
+            if (!form.showPicker && form.models.isEmpty()) app.fetchModels(base, apiKey, openPicker = true)
         },
         enabled = !form.busy && canAuthenticate,
         modifier = Modifier.fillMaxWidth(),
@@ -252,6 +332,23 @@ private fun ProviderForm(
         }
     }
 
+    AnimatedVisibility(form.showPicker) {
+        ModelPicker(form.models, model, onModel, enabled = !form.busy) { selected ->
+            onModel(selected)
+            app.setModelPicker(false)
+        }
+    }
+
+    val efforts = reasoningOptions(base, model)
+    if (efforts.isNotEmpty()) {
+        SectionTitle(tr("思考强度", "Reasoning effort"))
+        ChoiceRow {
+            efforts.forEach { effort ->
+                ChoicePill(effort.label(), reasoning == effort) { if (!form.busy) reasoning = effort }
+            }
+        }
+    }
+
     form.feedback?.let { feedback ->
         Text(
             feedback.text.display(),
@@ -264,44 +361,42 @@ private fun ProviderForm(
         enabled = !form.busy && canAuthenticate && model.isNotBlank(),
         onClick = {
             focus.clearFocus()
-            app.saveProvider(base, model, apiKey)
+            app.saveProvider(base, model, apiKey, reasoning)
         },
     ) { Text(tr("保存并测试", "Save and test")) }
+}
 
-    if (form.showPicker && form.models.isNotEmpty()) {
-        ModelPicker(form.models, onDismiss = { app.setModelPicker(false) }) { selected ->
-            onModel(selected)
-            app.setModelPicker(false)
+@Composable
+private fun ModelPicker(
+    models: List<String>, model: String, onModel: (String) -> Unit, enabled: Boolean, onSelect: (String) -> Unit,
+) {
+    var filter by remember { mutableStateOf("") }
+    val visible = remember(models, filter) { models.filter { it.contains(filter.trim(), ignoreCase = true) } }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(model, { if (it.length <= 150) onModel(it) }, Modifier.fillMaxWidth(),
+            enabled = enabled, singleLine = true, label = { Text(tr("模型 ID", "Model ID")) })
+        if (models.isNotEmpty()) {
+            if (models.size > 8) {
+                OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(tr("搜索模型", "Search models")) })
+            }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
+                items(visible, key = { it }) { id ->
+                    TextButton(onClick = { onSelect(id) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(id) }
+                }
+                if (visible.isEmpty()) item { Text(tr("没有匹配的模型。", "No matching models.")) }
+            }
         }
     }
 }
 
 @Composable
-private fun ModelPicker(models: List<String>, onDismiss: () -> Unit, onSelect: (String) -> Unit) {
-    var filter by remember { mutableStateOf("") }
-    val visible = remember(models, filter) { models.filter { it.contains(filter.trim(), ignoreCase = true) } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(tr("选择模型", "Choose model")) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (models.size > 8) {
-                    OutlinedTextField(
-                        value = filter,
-                        onValueChange = { filter = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(tr("搜索模型", "Search models")) },
-                    )
-                }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
-                    items(visible, key = { it }) { id ->
-                        TextButton(onClick = { onSelect(id) }, modifier = Modifier.fillMaxWidth()) { Text(id) }
-                    }
-                    if (visible.isEmpty()) item { Text(tr("没有匹配的模型。", "No matching models.")) }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("取消", "Cancel")) } },
-    )
+private fun ReasoningEffort.label() = when (this) {
+    ReasoningEffort.DEFAULT -> tr("跟随模型", "Model default")
+    ReasoningEffort.OFF -> tr("关闭", "Off")
+    ReasoningEffort.MINIMAL -> tr("最低", "Minimal")
+    ReasoningEffort.LOW -> tr("低", "Low")
+    ReasoningEffort.MEDIUM -> tr("中", "Medium")
+    ReasoningEffort.HIGH -> tr("高", "High")
+    ReasoningEffort.MAX -> tr("最高", "Maximum")
 }

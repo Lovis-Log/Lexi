@@ -101,7 +101,7 @@ class ProviderApiTest {
     fun deepSeekUsesTheDocumentedNonThinkingOptionForDictionaryLookups() = runBlocking {
         val server = ProviderFixture(200 to reply(Apple))
         val input = LookupInput("apple")
-        val explanation = server.service.explain(input, ProviderConfig(DefaultBaseUrl, "deepseek-flash", Key))
+        val explanation = server.service.explain(input, ProviderConfig(DefaultBaseUrl, "deepseek-flash", Key, ReasoningEffort.OFF))
         val request = server.requests.single().body
         assertTrue(request.contains("\"thinking\":{\"type\":\"disabled\"}"))
         assertTrue(request.contains("\"temperature\":0.4"))
@@ -111,6 +111,41 @@ class ProviderApiTest {
         assertTrue(saved.explanation.isValid())
         assertEquals("She sliced a crisp ___.", saved.explanation.wordAnalysis?.reviewCardSummary?.expressionClozeEn)
         assertEquals("她切了一个脆苹果。", saved.explanation.wordAnalysis?.collocations?.single()?.exampleZh)
+    }
+
+    @Test
+    fun reasoningSettingsFollowTheSelectedModel() = runBlocking {
+        val server = ProviderFixture(200 to reply(Apple), 200 to reply(Apple), 200 to reply(Apple))
+        val config = ProviderConfig(DefaultBaseUrl, "deepseek-flash", Key)
+        val input = LookupInput("apple")
+        server.service.explain(input, config)
+        server.service.explain(input, config.copy(reasoning = ReasoningEffort.LOW))
+        server.service.explain(input, config.copy(baseUrl = "https://example.com/v1", reasoning = ReasoningEffort.HIGH))
+        assertFalse(server.requests[0].body.contains("\"reasoning_effort\""))
+        assertFalse(server.requests[0].body.contains("\"thinking\""))
+        assertTrue(server.requests[1].body.contains("\"reasoning_effort\":\"low\""))
+        assertFalse(server.requests[1].body.contains("\"temperature\""))
+        assertFalse(server.requests[2].body.contains("\"reasoning_effort\""))
+    }
+
+    @Test
+    fun englishDefinitionsNeedTheirOwnBilingualExample() = runBlocking {
+        val incomplete = Apple.replace(""","example":{"en":"She ate an apple.","zh":"她吃了一个苹果。"}""", "")
+        val server = ProviderFixture(200 to reply(incomplete), 200 to reply(Apple))
+        val result = savedRoundTrip(LookupResult(LookupInput("apple"), server.service.explain(LookupInput("apple"), Config)))
+        assertEquals("她吃了一个苹果。", result.explanation.senses.single().example?.zh)
+        assertEquals("apple", result.explanation.wordAnalysis?.lemma)
+        assertTrue(server.requests.last().body.contains("definitions[0].example"))
+        assertEquals(2, server.requests.size)
+    }
+
+    @Test
+    fun baseFormIsRetainedSeparatelyFromTheSubmittedWord() = runBlocking {
+        val inflected = Apple.replace("\"word\":\"apple\"", "\"word\":\"went\"")
+            .replace("\"lemma\":\"apple\"", "\"lemma\":\"go\"")
+        val result = savedRoundTrip(accepted("went", inflected))
+        assertEquals("went", result.input.text)
+        assertEquals("go", result.explanation.wordAnalysis?.lemma)
     }
 
     @Test
@@ -286,13 +321,14 @@ class ProviderApiTest {
 
     @Test
     fun chineseCandidatesSurviveSerializationAndAppearTogetherOnTheExpressionCard() {
-        val input = LookupInput("进位")
+        val input = LookupInput("进位", "在跟小学生讲两位数加法")
         val result = savedRoundTrip(LookupResult(input, input.decodeAnalysis(
             """{
                 "query_type":"zh_term","source_zh":"进位","sub_type":"zh_vocab","word":"carry over",
+                "context_adaptation_note":"给小学生讲加法时，要说明把 1 进到哪一位。",
                 "definitions":[{"pos":"v.","en":"Transfer a digit to the next position.","zh":"进位"}],
                 "english_equivalents":[
-                    {"en":"carry over","phonetic_us":"ˈkæri ˈoʊvər","phonetic_uk":"ˈkæri ˈəʊvə","pos":"v.","usage_label_zh":"通用动词短语","nuance_zh":"向高位进一"},
+                    {"en":"carry over","phonetic_us":"ˈkæri ˈoʊvər","phonetic_uk":"ˈkæri ˈəʊvə","pos":"v.","usage_label_zh":"加法课堂","nuance_zh":"向高位进一","example":{"en":"Carry over the one to the tens column.","zh":"把 1 进到十位。"}},
                     {"en":"carry the one","phonetic_us":"","phonetic_uk":"","pos":"v.","usage_label_zh":"口语","nuance_zh":"把进位的 1 写到上一位"}
                 ]
             }""",
@@ -300,6 +336,8 @@ class ProviderApiTest {
         assertEquals(LibraryLanguage.ZH, result.langGroup)
         assertEquals(LibrarySubType.ZH_VOCAB, result.subType)
         assertEquals(listOf("carry over", "carry the one"), result.englishEquivalents.map { it.en })
+        assertEquals("把 1 进到十位。", result.englishEquivalents.first().example?.zh)
+        assertTrue(result.explanation.contextAdaptationNote.orEmpty().contains("小学生"))
         assertEquals("进位", result.reviewFaces(true).front.title)
         assertEquals("carry over", result.reviewFaces(true).back.title)
         assertTrue(result.reviewFaces(true).back.notes.any { it.contains("carry the one") })
@@ -403,13 +441,14 @@ class ProviderApiTest {
             "phonetics":{"us":"/ˈæpəl/","uk":"/ˈæpəl/"},
             "core_image":{"zh":"一口咬下去嘎嘣脆的果子","en":"a crisp bite"},
             "grammar_skeleton":["slice an apple","a variety of apples"],
-            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"苹果"}],
+            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"苹果","example":{"en":"She ate an apple.","zh":"她吃了一个苹果。"}}],
             "collocations":[{"example_zh":"她切了一个脆苹果。","phrase":"a crisp apple","meaning_zh":"脆苹果","example_en":"She sliced a crisp apple.","tts_text":"She sliced a crisp apple.","clickable_segments":[{"text":"She sliced a crisp ","query":null,"is_phrase":false},{"text":"apple","query":"apple","is_phrase":false},{"text":".","query":null,"is_phrase":false}]}],
             "context_examples":[{"scene":"Everyday","en":"She sliced a crisp apple.","zh":"她切了一个脆苹果。","tts_text":"She sliced a crisp apple.","clickable_segments":[{"text":"She sliced a crisp ","query":null,"is_phrase":false},{"text":"apple","query":"apple","is_phrase":false},{"text":".","query":null,"is_phrase":false}]}],
             "synonyms":[],
             "etymology_network":{"root_analysis_zh":"源自古英语 æppel。","related_words":[]},
             "chinglish_warnings":[{"mistake":"I ate apple.","correction":"I ate an apple.","reason_zh":"指一整个苹果时要加冠词。"}],
             "query_type":"word",
+            "lemma":"apple",
             "tts_text":"apple",
             "word_segments":[{"text":"apple","query":"apple","is_phrase":false}],
             "context_adaptation_note":null,
@@ -440,7 +479,7 @@ class ProviderApiTest {
             "phonetics":{"us":"/ˈæpəl/","uk":"/ˈæpəl/"},
             "core_image":{"zh":"一口咬下去嘎嘣脆的果子","en":"a crisp bite"},
             "grammar_skeleton":["slice an apple","a variety of apples"],
-            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"注意力"}],
+            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"注意力","example":{"en":"The bright sign drew our attention.","zh":"明亮的标牌吸引了我们的注意。"}}],
             "collocations":[{"phrase":"pay attention to","meaning_zh":"留意","example_en":"Pay attention to the last step.","example_zh":"留意最后一步。","tts_text":"Pay attention to the last step.","clickable_segments":[{"text":"Pay attention to","query":"pay attention to","is_phrase":true},{"text":" the last step.","query":null,"is_phrase":false}]},{"phrase":"draw attention","meaning_zh":"引起注意","example_en":"The sound drew attention.","example_zh":"声音引起了注意。","tts_text":"The sound drew attention.","clickable_segments":[{"text":"The sound drew ","query":null,"is_phrase":false},{"text":"attention","query":"attention","is_phrase":false},{"text":".","query":null,"is_phrase":false}]}],
             "context_examples":[{"scene":"Everyday","en":"Pay attention to the last step.","zh":"留意最后一步。","tts_text":"Pay attention to the last step.","clickable_segments":[{"text":"Pay ","query":null,"is_phrase":false},{"text":"attention","query":"attention","is_phrase":false},{"text":" to the last step.","query":null,"is_phrase":false}]}],
             "synonyms":[],
@@ -448,6 +487,7 @@ class ProviderApiTest {
             "chinglish_warnings":[{"mistake":"I ate apple.","correction":"I ate an apple.","reason_zh":"指一整个苹果时要加冠词。"}],
             "query_type":"word",
             "tts_text":"attention",
+            "lemma":"attention",
             "word_segments":[{"text":"attention","query":"attention","is_phrase":false}],
             "context_adaptation_note":null,
             "scene_companions":[],
@@ -463,7 +503,7 @@ class ProviderApiTest {
             "phonetics":{"us":"/ˈæpəl/","uk":"/ˈæpəl/"},
             "core_image":{"zh":"一口咬下去嘎嘣脆的果子","en":"a crisp bite"},
             "grammar_skeleton":["slice an apple","a variety of apples"],
-            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"和好"}],
+            "definitions":[{"pos":"n.","en":"A defined usage.","zh":"和好","example":{"en":"They made up after an argument.","zh":"他们吵过之后和好了。"}}],
             "collocations":[{"phrase":"make up with","meaning_zh":"与某人和好","example_en":"I made up with my friend.","example_zh":"我跟朋友和好了。","tts_text":"I made up with my friend.","clickable_segments":[{"text":"I ","query":null,"is_phrase":false},{"text":"made up","query":"make up","is_phrase":true},{"text":" with my friend.","query":null,"is_phrase":false}]}],
             "context_examples":[{"scene":"Everyday","en":"They argued but soon made up.","zh":"他们吵了一架，但很快就和好了。","tts_text":"They argued but soon made up.","clickable_segments":[{"text":"They argued but soon ","query":null,"is_phrase":false},{"text":"made up","query":"make up","is_phrase":true},{"text":".","query":null,"is_phrase":false}]}],
             "synonyms":[],
@@ -471,6 +511,7 @@ class ProviderApiTest {
             "chinglish_warnings":[{"mistake":"I ate apple.","correction":"I ate an apple.","reason_zh":"指一整个苹果时要加冠词。"}],
             "query_type":"phrase",
             "tts_text":"make up",
+            "lemma":"make up",
             "word_segments":[{"text":"make up","query":"make up","is_phrase":true}],
             "context_adaptation_note":null,
             "scene_companions":[],

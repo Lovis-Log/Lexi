@@ -51,8 +51,9 @@ private val WordPrompt = """
 4. 全量点词/点短语切分（`clickable_segments`）：凡是带 `clickable_segments` 的英文内容，必须无损切分为片段数组，所有 `text` 拼接后严格等于原英文字符串（含空格与标点）。固定搭配/短语（如 `make up`、`in a bad mood`、`pay attention to`）合并为单个 segment（`is_phrase: true`，`query` 填短语原型）；独立实义词 `is_phrase: false`（`query` 填词典原型）；空格、标点及无需跳转的虚词设 `query: null`。
 5. 纯净朗读文本（`tts_text`）：去除括号注释、斜杠或占位符（如 `sth`/`sb`），确保 TTS 可直接自然朗读。
 6. 防复习卡错配：表达卡正面考中文词义时，辅助挖空句必须与背面完整句一一对应，禁止正面出陌生整句、背面只答单个词。
-7. 中文词条（zh_term）：source_zh 原样抄录中文输入。english_equivalents 按常用度给 1–3 个地道的英文表达，注明美式和英式音标、词性、场景标签及中文用法区别。word 必须等于第一项 en。例如“进位”可用 carry over（通用动词短语）、carry the one（口语进一）、carry（数学或计算机名词）。sub_type 对成语、惯用语、固定说法填 zh_idiom，普通词汇和术语填 zh_vocab。英文查询的 source_zh 和 sub_type 填 null，english_equivalents 填 []。
+7. 中文词条（zh_term）：source_zh 原样抄录中文输入。english_equivalents 给 1–3 个地道表达。有语境时把最贴合的表达放第一项，并解释它为什么适合这里；无语境时按具体使用场景排列。每项提供场景标签、与其他表达的区别、双语例句、音标和词性。word 等于第一项 en。例如“进位”在小学加法中可说 carry the one，在计算机中可用名词 carry。sub_type 对成语、惯用语、固定说法填 zh_idiom，普通词汇和术语填 zh_vocab。英文查询的 source_zh 和 sub_type 填 null，english_equivalents 填 []。
 8. 如果结合上下文仍无法辨认词条或解释用户原文，只返回 {"error":"no_match"}。对明确是拼写错误的原文可如实说明拼写与可能的正确形式，不能把它编成有独立含义的词。
+9. 英文单词和短语的每个义项必须有自己的双语用法例句（definitions[].example），例句应清楚体现本义项；context_examples 继续提供独立的分场景例句。中文词条的 definitions[].example 可以为 null，例句放在英文候选里。lemma 填英文词或短语的词典原型，例如 went 填 go，made up 填 make up；中文词条填 null。cultural_note_zh 仅在习俗、历史或文化背景能解释当前含义时补充，否则填 null。
 
 严格按以下 JSON Schema 输出，只返回 JSON 对象，保留所有字段，不添加 Markdown 围栏：
 {
@@ -60,9 +61,11 @@ private val WordPrompt = """
   "source_zh": "string | null",
   "sub_type": "string | null",
   "english_equivalents": [
-    { "en": "string", "phonetic_us": "string", "phonetic_uk": "string", "pos": "string", "usage_label_zh": "string", "nuance_zh": "string" }
+    { "en": "string", "phonetic_us": "string", "phonetic_uk": "string", "pos": "string", "usage_label_zh": "string", "nuance_zh": "string", "example": { "en": "string", "zh": "string" } }
   ],
   "word": "string",
+  "lemma": "string | null",
+  "cultural_note_zh": "string | null",
   "tts_text": "string",
   "word_segments": [
     { "text": "string", "query": "string | null", "is_phrase": "boolean" }
@@ -76,7 +79,7 @@ private val WordPrompt = """
   "core_image": { "zh": "string", "en": "string" },
   "grammar_skeleton": ["string"],
   "definitions": [
-    { "pos": "string", "en": "string", "zh": "string" }
+    { "pos": "string", "en": "string", "zh": "string", "example": { "en": "string", "zh": "string" } }
   ],
   "collocations": [
     {
@@ -143,7 +146,7 @@ private val TranslationPrompt = """
 
 核心规范：
 1. 上下文强绑定：若 `user_context` 不为空（如“发给客户”、“语气委婉”），`primary_translation` 必须直接调整为该语境下的最佳表达，并在 `context_adaptation_note` 说明调整点；为空则填 `null`。
-2. 拒绝翻译腔：首选译文必须地道自然，同时提供 2 个不同语气的变体。
+2. 首选译文必须地道自然。在 explanation_zh 解释它为什么适合说话对象、语气和场合；无补充语境时，注明默认假设。另给 2 个适用场景不同的变体，在 note_zh 写清何时选用。
 3. 短语连线切分（`clickable_segments`）：首选译文与所有变体译文都必须附带 `clickable_segments`。固定短语（如 `in a bad mood`、`get back to`、`sleep on it`）合并为单个 segment（`is_phrase: true`），实义单词单独切分（`is_phrase: false`，`query` 填原型），空格与标点 `query: null`，所有 `text` 拼接严格等于原句。
 4. 同境表达（`scene_companions`）：若中文句子含具体的生活或专业场景词，给出 3-4 个同场景高频英文表达及读音、中文简释、关系说明；无则返回 []。
 5. 复习卡严丝合缝：正面展示 `source_zh`，背面答案必须是 `primary_translation.en` 的完整整句与音频文本。
@@ -283,6 +286,8 @@ private const val WordOutputExample = """
   "sub_type":null,
   "english_equivalents":[],
   "word":"hesitate",
+  "lemma":"hesitate",
+  "cultural_note_zh":null,
   "tts_text":"hesitate",
   "word_segments":[{"text":"hesitate","query":"hesitate","is_phrase":false}],
   "syllables":"hes·i·tate",
@@ -293,7 +298,7 @@ private const val WordOutputExample = """
   "context_adaptation_note":null,
   "core_image":{"zh":"伸手去按按钮，手指却停在半空。","en":"A fingertip pauses above the button."},
   "grammar_skeleton":["hesitate to do something"],
-  "definitions":[{"pos":"v.","en":"To pause before acting because you are unsure.","zh":"犹豫"}],
+  "definitions":[{"pos":"v.","en":"To pause before acting because you are unsure.","zh":"犹豫","example":{"en":"She hesitated before opening the letter.","zh":"她犹豫了一下才拆开信。"}}],
   "collocations":[],
   "context_examples":[{
     "scene":"讨论",
