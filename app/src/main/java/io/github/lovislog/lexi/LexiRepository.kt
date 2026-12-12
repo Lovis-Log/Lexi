@@ -28,6 +28,8 @@ internal data class SavedCard(
     val id: String get() = result.id
 }
 
+internal data class BackupImport(val added: Int, val updated: Int)
+
 internal class LexiRepository(
     private val database: LexiDatabase,
     private val settings: ProviderSettings,
@@ -67,43 +69,31 @@ internal class LexiRepository(
             }
             cached(normalized, LookupSchemaVersion)?.let { return@withLock remember(it) }
             val saved = dao.card(normalized.identity)?.toCard()?.result?.takeIf { it.input == normalized }
-            if (saved?.explanation?.analysisVersion == LookupSchemaVersion) return@withLock remember(saved)
-            val legacy = cached(normalized, 6) ?: saved ?: cached(normalized, 5) ?: cached(normalized, 4)
-                ?: cached(normalized, 3) ?: cached(normalized, 2) ?: cached(normalized, 1)
-            val config = try {
-                settings.config()
-            } catch (failure: LookupFailure) {
-                if (legacy != null) return@withLock remember(legacy)
-                throw failure
-            }
-            if (config == null) {
-                if (legacy != null) return@withLock remember(legacy)
-                throw LookupFailure("请先到设置填写模型名称和 API Key。", "Configure your model and API key in Settings.", opensSettings = true)
-            }
-            val explanation = try {
-                service.explain(normalized, config)
-            } catch (failure: LookupFailure) {
-                if (legacy != null) return@withLock remember(legacy)
-                throw failure
-            }
+            if (saved != null) return@withLock remember(saved)
+            val legacy = dao.cachedAnyVersion(normalized.identity)
+            if (legacy != null) cachedResult(legacy, normalized)?.let { return@withLock remember(it) }
+            val config = settings.config() ?: throw LookupFailure(
+                "请先到设置填写模型名称和 API Key。", "Configure your model and API key in Settings.", opensSettings = true,
+            )
+            val explanation = service.explain(normalized, config)
             val result = LookupResult(normalized, explanation)
             cache(result)
             remember(result)
         }
     }
 
-    private suspend fun cached(input: LookupInput, version: Int): LookupResult? {
-        val row = dao.cached(input.identity, version) ?: return null
-        return try {
+    private suspend fun cached(input: LookupInput, version: Int): LookupResult? =
+        dao.cached(input.identity, version)?.let { cachedResult(it, input) }
+
+    private fun cachedResult(row: CachedLookup, input: LookupInput): LookupResult? =
+        try {
             lexiJson.decodeFromString<LookupResult>(row.resultJson).takeIf {
-                val matches = if (version >= 5) it.input == input else it.id == input.identity
+                val matches = if (row.version >= 5) it.input == input else it.id == input.identity
                 matches && it.explanation.isValid()
             }
         } catch (_: SerializationException) {
             null
         }
-    }
-
     private suspend fun cache(result: LookupResult) {
         dao.cache(CachedLookup(result.id, LookupSchemaVersion, lexiJson.encodeToString(result)))
     }
@@ -208,7 +198,7 @@ internal class LexiRepository(
         cards.size
     }
 
-    suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun restore(uri: Uri): BackupImport = withContext(Dispatchers.IO) {
         val raw = resolver.openInputStream(uri)?.use { stream ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
@@ -226,9 +216,30 @@ internal class LexiRepository(
             throw LookupFailure("无法读取备份，请选择 Lexi 导出的 JSON。", "Choose a valid JSON backup exported from Lexi.")
         }
         if (backup.version != BackupVersion) throw LookupFailure("此备份版本暂不支持。", "This backup version is unsupported.")
-        if (backup.cards.any { !it.isValid() }) throw LookupFailure("备份含有无效卡片，未导入。", "The backup contains invalid cards. No cards were imported.")
-        database.withTransaction {
-            backup.cards.count { dao.add(it.toRow()) != -1L }
+        if (backup.cards.any { !it.isValid() } || backup.cards.distinctBy(SavedCard::id).size != backup.cards.size) {
+            throw LookupFailure("备份含有无效或重复卡片，未导入。", "The backup contains invalid or duplicate cards.")
+        }
+        lookupLock.withLock {
+            database.withTransaction {
+                var added = 0
+                var updated = 0
+                for (card in backup.cards) {
+                    val existing = dao.card(card.id)
+                    if (existing == null) {
+                        if (dao.add(card.toRow()) != -1L) added++
+                    } else {
+                        val current = existing.toCard().result
+                        val incoming = card.result
+                        if (incoming.input == current.input &&
+                            incoming.explanation.analysisVersion > current.explanation.analysisVersion) {
+                            dao.update(existing.copy(resultJson = lexiJson.encodeToString(incoming)))
+                            if (incoming.explanation.analysisVersion == LookupSchemaVersion) cache(incoming)
+                            updated++
+                        }
+                    }
+                }
+                BackupImport(added, updated)
+            }
         }
     }
 }

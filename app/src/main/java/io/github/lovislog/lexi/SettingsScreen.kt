@@ -3,6 +3,10 @@ package io.github.lovislog.lexi
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -258,11 +262,13 @@ private fun ProviderForm(
     val focus = LocalFocusManager.current
     val canAuthenticate = base.isNotBlank() && apiKey.isNotBlank()
     val draftEndpoint = endpoint(base)
-    var reasoning by rememberSaveable(draftEndpoint?.toString(), model, config.reasoning) {
-        mutableStateOf(config.reasoning.takeIf {
-            draftEndpoint == endpoint(config.baseUrl) && model == config.model
-        } ?: ReasoningEffort.DEFAULT)
-    }
+    val savedReasoning = config.reasoning.takeIf {
+        draftEndpoint == endpoint(config.baseUrl) && model == config.model
+    } ?: ReasoningEffort.DEFAULT
+    var reasoningDraft by remember(draftEndpoint, model, config.reasoning) { mutableStateOf<ReasoningEffort?>(null) }
+    val reasoning = reasoningDraft ?: savedReasoning
+    val efforts = reasoningOptions(base, model)
+    var editingModel by remember { mutableStateOf(false) }
     if (config.hasKey) {
         Text(
             tr("当前配置已保存 · ${config.model}", "Configuration saved · ${config.model}"),
@@ -310,6 +316,7 @@ private fun ProviderForm(
     OutlinedCard(
         onClick = {
             focus.clearFocus()
+            if (form.showPicker) reasoningDraft = null
             app.setModelPicker(!form.showPicker)
             if (!form.showPicker && form.models.isEmpty()) app.fetchModels(base, apiKey, openPicker = true)
         },
@@ -332,21 +339,47 @@ private fun ProviderForm(
         }
     }
 
-    AnimatedVisibility(form.showPicker) {
-        ModelPicker(form.models, model, onModel, enabled = !form.busy) { selected ->
-            onModel(selected)
-            app.setModelPicker(false)
-        }
-    }
-
-    val efforts = reasoningOptions(base, model)
-    if (efforts.isNotEmpty()) {
-        SectionTitle(tr("思考强度", "Reasoning effort"))
-        ChoiceRow {
-            efforts.forEach { effort ->
-                ChoicePill(effort.label(), reasoning == effort) { if (!form.busy) reasoning = effort }
+    AnimatedVisibility(
+        form.showPicker,
+        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModelPicker(form.models, enabled = !form.busy, onSelect = onModel)
+            if (form.models.isEmpty() && !form.busy) {
+                TextButton(onClick = { editingModel = true }) { Text(tr("手动输入模型", "Enter model manually")) }
+            }
+            if (efforts.isNotEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    SectionTitle(tr("思考强度", "Reasoning effort"))
+                    Text(reasoning.label(), style = MaterialTheme.typography.labelLarge)
+                }
+                Slider(
+                    value = efforts.indexOf(reasoning).coerceAtLeast(0).toFloat(),
+                    onValueChange = { reasoningDraft = efforts[it.roundToInt()] },
+                    enabled = !form.busy,
+                    valueRange = 0f..efforts.lastIndex.toFloat(),
+                    steps = efforts.size - 2,
+                )
             }
         }
+    }
+    if (editingModel) {
+        var manual by remember { mutableStateOf(model) }
+        AlertDialog(
+            onDismissRequest = { editingModel = false },
+            title = { Text("Model") },
+            text = {
+                OutlinedTextField(manual, { if (it.length <= 150) manual = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(enabled = manual.isNotBlank(), onClick = {
+                    onModel(manual.trim())
+                    editingModel = false
+                }) { Text(tr("使用此模型", "Use model")) }
+            },
+            dismissButton = { TextButton(onClick = { editingModel = false }) { Text(tr("取消", "Cancel")) } },
+        )
     }
 
     form.feedback?.let { feedback ->
@@ -367,18 +400,13 @@ private fun ProviderForm(
 }
 
 @Composable
-private fun ModelPicker(
-    models: List<String>, model: String, onModel: (String) -> Unit, enabled: Boolean, onSelect: (String) -> Unit,
-) {
+private fun ModelPicker(models: List<String>, enabled: Boolean, onSelect: (String) -> Unit) {
     var filter by remember { mutableStateOf("") }
     val visible = remember(models, filter) { models.filter { it.contains(filter.trim(), ignoreCase = true) } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(model, { if (it.length <= 150) onModel(it) }, Modifier.fillMaxWidth(),
-            enabled = enabled, singleLine = true, label = { Text(tr("模型 ID", "Model ID")) })
         if (models.isNotEmpty()) {
             if (models.size > 8) {
-                OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text(tr("搜索模型", "Search models")) })
+                SearchField(filter, { filter = it }, tr("搜索模型", "Search models"), clearable = true, enabled = enabled)
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                 items(visible, key = { it }) { id ->

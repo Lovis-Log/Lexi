@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val DefaultBaseUrl = "https://api.deepseek.com"
-internal const val LookupSchemaVersion = 7
+internal const val LookupSchemaVersion = 8
 
 internal open class LookupFailure(
     message: String,
@@ -122,8 +122,7 @@ internal class LookupService(
         return try {
             request(prompt)
         } catch (failure: AnalysisFormatFailure) {
-            val retry = "\n\n上次输出未通过校验。请完整重新生成 JSON，检查 ${failure.field}，" +
-                "按模板保留所有字段和类型，尤其是 JSON null、空数组、标点、空格和复习卡正反面。"
+            val retry = "\n上次输出未通过校验。请检查 ${failure.field} 并按模板返回完整 JSON。"
             request(prompt + retry)
         }
     }

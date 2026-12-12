@@ -276,22 +276,24 @@ internal fun DateGroupHeading(
 
 @Composable
 internal fun SearchField(
-    value: String, onChange: (String) -> Unit, label: String, clearable: Boolean = false, searchIcon: Boolean = false,
+    value: String, onChange: (String) -> Unit, label: String, clearable: Boolean = false,
+    modifier: Modifier = Modifier, enabled: Boolean = true,
 ) {
     val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
     OutlinedTextField(
-        value, onChange, modifier = Modifier.fillMaxWidth().background(
+        value, onChange, modifier = modifier.fillMaxWidth().background(
             MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(50),
-        ).semantics { if (searchIcon) contentDescription = label },
-        placeholder = if (searchIcon) null else ({ Text(label) }),
-        leadingIcon = if (searchIcon) ({
+        ).semantics { contentDescription = label },
+        enabled = enabled,
+        leadingIcon = {
             Canvas(Modifier.size(20.dp)) { drawLookupMark(iconColor) }
-        }) else null,
+        },
         singleLine = true, shape = RoundedCornerShape(50),
         trailingIcon = if (clearable && value.isNotEmpty()) ({
             val color = MaterialTheme.colorScheme.onSurfaceVariant
             val clearSearchLabel = tr("清空搜索", "Clear search")
-            IconButton(onClick = { onChange("") }, modifier = Modifier.semantics { contentDescription = clearSearchLabel }) {
+            IconButton(onClick = { onChange("") }, enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = clearSearchLabel }) {
                 Canvas(Modifier.size(12.dp)) {
                     drawLine(color, Offset.Zero, Offset(size.width, size.height), strokeWidth = 1.5.dp.toPx())
                     drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = 1.5.dp.toPx())

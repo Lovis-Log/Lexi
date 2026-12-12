@@ -25,6 +25,9 @@ internal class SearchDictionary(entries: List<SearchWord>) {
     private val phrasesJoined = words.filter { ' ' in it.text }.groupBy { it.text.replace(" ", "") }
     private val prefixes = TrieNode()
     private val deletes = HashMap<String, MutableList<SearchWord>>()
+    val basicWords: Set<String> = entries.asSequence()
+        .filter { it.rank <= BasicWordRank && ' ' !in it.text }
+        .mapTo(CommonIrregularForms.toMutableSet(), SearchWord::text)
 
     init {
         words.forEach { word ->
@@ -193,6 +196,19 @@ private fun stems(text: String): List<String> {
     }
 }
 
+internal fun String.isBasicExampleWord(basicWords: Set<String>): Boolean {
+    val word = searchKey().substringBefore("'")
+    return word in basicWords || stems(word).any { it in basicWords } || word in ExampleFunctionWords
+}
+
+private val ExampleFunctionWords = setOf(
+    "a", "an", "the", "i", "me", "you", "he", "she", "it", "we", "they", "us", "them", "him", "her",
+    "my", "your", "his", "its", "our", "their", "this", "these", "that", "those", "is", "am", "are",
+    "was", "were", "be", "been", "has", "have", "had", "do", "did", "does", "and", "but", "or",
+    "if", "as", "at", "by", "for", "from", "in", "into", "of", "on", "to", "with", "not", "can",
+    "could", "will", "would", "should", "may", "must", "all", "some", "no", "what", "when", "who",
+)
+
 private fun stemVariants(base: String): List<String> =
     if (base.length >= 3 && base.last() == base[base.lastIndex - 1]) {
         listOf(base, base + "e", base.dropLast(1))
@@ -239,3 +255,4 @@ private const val SymSpellPrefix = 7
 private const val MaxDistance = 2
 private const val MaxSpellingLength = 48
 private const val CommonRank = 12_000
+private const val BasicWordRank = 1_500

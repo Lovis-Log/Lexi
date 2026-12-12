@@ -3,6 +3,10 @@ package io.github.lovislog.lexi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -11,6 +15,7 @@ import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -32,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -40,6 +47,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.window.Dialog
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -228,7 +238,7 @@ private fun ReviewCard(
                     if (answer.kind != ContentKind.SENTENCE && back == expression) ResultPhonetics(answer)
                     if (face.supportingText.isNotBlank()) {
                         InteractiveEnglishText(face.supportingSegments, face.supportingText, onLookup,
-                            style = MaterialTheme.typography.bodyMedium)
+                            style = MaterialTheme.typography.bodyMedium, highlightDifficult = true)
                     }
                     face.notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     if (face.hints.isNotEmpty()) {
@@ -308,6 +318,11 @@ internal fun LibraryPage(
 ) {
     val colors = MaterialTheme.colorScheme
     var search by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var focusSearch by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     var kind by rememberSaveable { mutableStateOf<ContentKind?>(null) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -322,7 +337,7 @@ internal fun LibraryPage(
     AnimatedContent(
         targetState = managing,
         modifier = modifier.fillMaxHeight().clipToBounds(),
-        transitionSpec = { screenSlide(targetState, direction) },
+        transitionSpec = { screenSlide(targetState, direction).using(null) },
         label = "Vocabulary management",
     ) { shownManaging ->
         val visible = remember(cards, filter, kind, search, shownManaging, pausedOnly) {
@@ -383,8 +398,32 @@ internal fun LibraryPage(
                                 contentPadding = PaddingValues(horizontal = 8.dp),
                             ) { Text(if (allVisibleSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all")) }
                         } else {
+                            val searchLabel = if (searchExpanded) tr("收起搜索", "Hide search")
+                                else tr("搜索词库", "Search library")
+                            IconButton(
+                                onClick = {
+                                    searchExpanded = !searchExpanded
+                                    if (searchExpanded) {
+                                        focusSearch = true
+                                    } else {
+                                        focusSearch = false
+                                        focus.clearFocus()
+                                        keyboard?.hide()
+                                        search = ""
+                                    }
+                                },
+                                modifier = Modifier.semantics { contentDescription = searchLabel },
+                            ) {
+                                Canvas(Modifier.size(20.dp)) {
+                                    drawLookupMark(if (searchExpanded) colors.primary else colors.onSurfaceVariant)
+                                }
+                            }
                             OutlinedButton(
-                                onClick = { onManage(true) },
+                                onClick = {
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                    onManage(true)
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 border = BorderStroke(1.dp, colors.outlineVariant),
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -398,8 +437,21 @@ internal fun LibraryPage(
                 if (shownManaging) {
                     LibraryOverview(cards, pausedCount)
                 } else {
-                    SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
-                        clearable = true, searchIcon = true)
+                    AnimatedVisibility(
+                        visible = searchExpanded,
+                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+                    ) {
+                        SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
+                            clearable = true, modifier = Modifier.focusRequester(searchFocus))
+                        LaunchedEffect(focusSearch) {
+                            if (focusSearch) {
+                                searchFocus.requestFocus()
+                                keyboard?.show()
+                                focusSearch = false
+                            }
+                        }
+                    }
                     LibraryFilters(filter, {
                         filter = it
                         libraryScroll.requestScrollToItem(0)
@@ -427,7 +479,7 @@ internal fun LibraryPage(
                 }
             }
         }
-        Column(modifier.fillMaxHeight()) {
+        Column(Modifier.fillMaxSize()) {
             if (!shownManaging) header()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
@@ -704,7 +756,7 @@ private fun LibraryDetail(
                     ResultPhonetics(answer)
                     CoreMeaning(answer)
                     Examples(answer.examples, onLookup)
-                    LinkedNotes(tr("常见搭配", "Common collocations"), answer.collocations)
+                    LinkedNotes(tr("常见搭配", "Common collocations"), answer.collocations, onLookup)
                     Note(tr("用法解析", "Usage"), answer.usageEn)
                     Note(tr("语法骨架", "Grammar pattern"), answer.grammar)
                 }
@@ -740,21 +792,34 @@ private fun LibraryDetail(
             Spacer(Modifier.height(8.dp))
         }
     }
-    if (editNote && onSaveNote != null) AlertDialog(
-        onDismissRequest = { editNote = false },
-        title = { Text(tr("个人备注", "Personal note")) },
-        text = {
-            OutlinedTextField(draft, { if (it.length <= MaxCardNoteLength) draft = it },
-                modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 6,
-                label = { Text(tr("备注", "Note")) })
-        },
-        confirmButton = {
-            TextButton(enabled = !working, onClick = { onSaveNote(draft); editNote = false }) {
-                Text(tr("保存", "Save"))
+    if (editNote && onSaveNote != null) Dialog(onDismissRequest = { editNote = false }) {
+        val colors = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(24.dp), color = colors.surface) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SectionTitle(tr("个人备注", "Personal note"))
+                OutlinedTextField(
+                    draft, { if (it.length <= MaxCardNoteLength) draft = it },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 5,
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text(tr("写下备注", "Write a note")) },
+                )
+                if (card.note != null) {
+                    TextButton(
+                        enabled = !working,
+                        onClick = { onSaveNote(""); editNote = false },
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    ) { Text(tr("删除备注", "Delete note")) }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = { editNote = false }) { Text(tr("取消", "Cancel")) }
+                    FilledTonalButton(enabled = !working && draft.isNotBlank(), onClick = {
+                        onSaveNote(draft)
+                        editNote = false
+                    }) { Text(tr("保存", "Save")) }
+                }
             }
-        },
-        dismissButton = { TextButton(onClick = { editNote = false }) { Text(tr("取消", "Cancel")) } },
-    )
+        }
+    }
 }
 
 @Composable

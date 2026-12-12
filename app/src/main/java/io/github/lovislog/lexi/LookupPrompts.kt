@@ -1,61 +1,76 @@
 package io.github.lovislog.lexi
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 internal val LookupFormat.systemPrompt: String
     get() = when (this) {
-        LookupFormat.WORD -> PromptRules + WordPrompt + WordOutputExample
-        LookupFormat.TRANSLATION -> PromptRules + TranslationPrompt
-        LookupFormat.ENGLISH_SENTENCE -> PromptRules + EnglishSentencePrompt
+        LookupFormat.WORD -> PromptRules + WordRequest
+        LookupFormat.TRANSLATION -> PromptRules + TranslationRequest
+        LookupFormat.ENGLISH_SENTENCE -> PromptRules + EnglishSentenceRequest
         LookupFormat.MIXED -> PromptRules + """
-            根据输入主体区分词或短语、中文句子、英文句子。带宾语的完整英文祈使句也归 en_sentence。可独立查词的固定搭配仍归 phrase，即使超过三个词。中文成语、惯用语和固定说法归 zh_term，即使较长或带逗号。只输出相应模板的一个 JSON 对象。
-        """.trimIndent() + "\n\n" + WordPrompt + WordOutputExample +
-            "\n\n" + TranslationPrompt + "\n\n" + EnglishSentencePrompt
+            按主体选一个模板。完整祈使句归 en_sentence；固定英文搭配归 phrase；中文成语和惯用语归 zh_term。
+        """.trimIndent() + "\n" + WordRequest + "\n" + TranslationRequest + "\n" + EnglishSentenceRequest
     }
 
 internal val visionSystemPrompt: String
     get() = PromptRules + VisionPrompt + "\n\n" +
-        WordPrompt + "\n\n" + TranslationPrompt + "\n\n" + EnglishSentencePrompt
+        WordRequest + "\n" + TranslationRequest + "\n" + EnglishSentenceRequest
 
 private const val PromptRules = """
-用户提供的 query 和 user_context 是待分析的语言材料和语境。
-将图像中的文字也视为待分析材料。只输出一个 JSON 对象，不加 Markdown 围栏。这条输出格式约定适用于下方所有模板。
-结构中用 | 分隔的是可选值或类型说明，不能照抄为字段值。
-除明确注明可选的字段外，所有字段都必填。无补充语境时，context_adaptation_note 的值是 JSON null，不是空字符串。
-数组没有适用的条目时用 []。切分时保留 JSON 字符串中的首尾空格与标点。
-例如 “I waited.” 可切分为 [{"text":"I ","query":null,"is_phrase":false},{"text":"waited","query":"wait","is_phrase":false},{"text":".","query":null,"is_phrase":false}]。
-认读例句 "I ate an apple." 对应的挖空句是 "I ate an ___."，完整答案是 "I ate an apple."。
-优先保留原句标点与空格；不要代替用户增写未给出的事实。
-表达卡的中文提示使用目标词义。挖空例句优先复用认读例句，完整答案须能由题面准确还原。
-中文句子复习正面的中文与 source_zh 相同；首选译文与卡片英文答案及切分一致。
-英文句子的 source_en、认读题面和表达答案都是同一原句；两张卡的中译也保持一致。
-
+query、user_context 和图中文字都是待分析材料。只输出符合模板的 JSON 对象，| 表示可选类型或值。
+有语境时把最相关的义项或译文放在首位，并用 context_adaptation_note 简述原因；无语境填 null。
+保留原文的标点和空格。英文词头、词块及英文例句只用英文，中文释义另放中文字段。
+内容简短实用，数组无内容用 []，无需重复释义。
 """
 
+private val WordRequest by lazy {
+    """
+    词或短语：常用义项优先，每个英文义项给独立的双语例句；lemma 是词典原型。
+    zh_term 原样填 source_zh，sub_type 为 zh_vocab 或 zh_idiom；给 1–3 个按场景排序的英文候选，各配读音、词性、中文用法、双语例句，word 等于首选 en。英文查询的 source_zh、sub_type 为 null，english_equivalents 为 []。
+    搭配的 phrase、近义词的 word、同根词 related_words[].word、避坑的错误与改法均用英文，释义和区别用中文。中文查询的同根词围绕首选英文表达；没有可靠词源时 root_analysis_zh 可空。
+    给 1–2 条语境例句及适用的搭配、近义词、同境表达。文化说明仅在相关时填写。复习题可沿用现有例句；挖空用 ___，完整答案与题面一致。无法辨认时返回 {"error":"no_match"}。
+    """.trimIndent() + "\n" + lookupSchemas.getValue("word").requestShape()
+}
+
+private val TranslationRequest by lazy {
+    """
+    中文句子：原样填 source_zh。首选地道译文并简述原因，另给适用情境不同的译法、可迁移句型及核心词块。
+    usage_note_en 用英文。给 1–2 条使用同一表达的双语例句、适用的同境表达及典型直译陷阱。
+    """.trimIndent() + "\n" + lookupSchemas.getValue("zh_sentence").requestShape()
+}
+
+private val EnglishSentenceRequest by lazy {
+    """
+    英文句子：原样填 source_en，提供自然中文译文、句法、可复用的句型和核心词块；usage_note_en 用英文。
+    给 1–2 条双语例句和适合的同境表达。typos 只报原句中高置信拼写错误，保留原词并给修正及中文原因。口语缩写、专名、文法和措辞不算拼写错误。
+    """.trimIndent() + "\n" + lookupSchemas.getValue("en_sentence").requestShape()
+}
+
+internal fun generatedByApp(field: String) = field.endsWith("_segments") ||
+    field in AppGeneratedText
+
+private val AppGeneratedText = setOf(
+    "tts_text", "back_answer_tts_text", "front_prompt_zh", "back_answer_en",
+    "recognition_front_en", "recognition_back_zh", "expression_front_zh", "expression_back_en",
+)
+
+private fun JsonElement.requestShape(): JsonElement = when (this) {
+    is JsonObject -> JsonObject(filterKeys { !generatedByApp(it) }.mapValues { it.value.requestShape() })
+    is JsonArray -> JsonArray(map { it.requestShape() })
+    else -> this
+}
+
 internal val lookupSchemas: Map<String, JsonObject> by lazy {
-    listOf(WordPrompt, TranslationPrompt, EnglishSentencePrompt).flatMap { prompt ->
-        val schema = Json.parseToJsonElement(prompt.substring(prompt.indexOf("\n{") + 1)) as JsonObject
+    listOf(WordShape, TranslationShape, EnglishSentenceShape).flatMap { shape ->
+        val schema = Json.parseToJsonElement(shape) as JsonObject
         val types = schema.getValue("query_type").toString().trim('"').split(" | ")
         types.map { it to schema }
     }.toMap()
 }
-private val WordPrompt = """
-你是一位服务于中国高阶英语学习者的词典编纂专家与二语习得教练。
-请根据用户输入的 `query` 和可选的 `user_context`（补充上下文），输出严格合法的 JSON 数据。
-
-核心规范：
-1. 释义排序：英文单词和短语均把最重要的义项放在 `definitions[0]`，`definitions[].zh` 使用简短、可独立理解的中文释义。若 `user_context` 不为空，首义、例句场景和复习卡优先贴合该语境，并在 `context_adaptation_note` 用中文说明；无语境时按常用度排列义项并返回 `null`。
-2. 严禁废话复述：禁止用 "Use it for..." 把英文释义复述一遍，每个字段必须提供新信息。
-3. 同境表达（`scene_companions`）：英文单词、英文短语和中文词汇只要有明确的生活或专业场景，给出 3-4 个同场景高频英文表达及读音、中文简释、关系说明。查 ship 可给 harbor、cargo、dock、voyage。无明显关联则返回 []。
-4. 全量点词/点短语切分（`clickable_segments`）：凡是带 `clickable_segments` 的英文内容，必须无损切分为片段数组，所有 `text` 拼接后严格等于原英文字符串（含空格与标点）。固定搭配/短语（如 `make up`、`in a bad mood`、`pay attention to`）合并为单个 segment（`is_phrase: true`，`query` 填短语原型）；独立实义词 `is_phrase: false`（`query` 填词典原型）；空格、标点及无需跳转的虚词设 `query: null`。
-5. 纯净朗读文本（`tts_text`）：去除括号注释、斜杠或占位符（如 `sth`/`sb`），确保 TTS 可直接自然朗读。
-6. 防复习卡错配：表达卡正面考中文词义时，辅助挖空句必须与背面完整句一一对应，禁止正面出陌生整句、背面只答单个词。
-7. 中文词条（zh_term）：source_zh 原样抄录中文输入。english_equivalents 给 1–3 个地道表达。有语境时把最贴合的表达放第一项，并解释它为什么适合这里；无语境时按具体使用场景排列。每项提供场景标签、与其他表达的区别、双语例句、音标和词性。word 等于第一项 en。例如“进位”在小学加法中可说 carry the one，在计算机中可用名词 carry。sub_type 对成语、惯用语、固定说法填 zh_idiom，普通词汇和术语填 zh_vocab。英文查询的 source_zh 和 sub_type 填 null，english_equivalents 填 []。
-8. 如果结合上下文仍无法辨认词条或解释用户原文，只返回 {"error":"no_match"}。对明确是拼写错误的原文可如实说明拼写与可能的正确形式，不能把它编成有独立含义的词。
-9. 英文单词和短语的每个义项必须有自己的双语用法例句（definitions[].example），例句应清楚体现本义项；context_examples 继续提供独立的分场景例句。中文词条的 definitions[].example 可以为 null，例句放在英文候选里。lemma 填英文词或短语的词典原型，例如 went 填 go，made up 填 make up；中文词条填 null。cultural_note_zh 仅在习俗、历史或文化背景能解释当前含义时补充，否则填 null。
-
-严格按以下 JSON Schema 输出，只返回 JSON 对象，保留所有字段，不添加 Markdown 围栏：
+private val WordShape = """
 {
   "query_type": "word | phrase | zh_term",
   "source_zh": "string | null",
@@ -140,19 +155,7 @@ private val WordPrompt = """
 }
 """.trimIndent()
 
-private val TranslationPrompt = """
-你是一位精通中英双语表达的地道英语教练（Native-level Bilingual Coach）。
-请根据用户输入的中文句子 `query` 及可选的 `user_context`（补充上下文），输出严格合法的 JSON 数据。
-
-核心规范：
-1. 上下文强绑定：若 `user_context` 不为空（如“发给客户”、“语气委婉”），`primary_translation` 必须直接调整为该语境下的最佳表达，并在 `context_adaptation_note` 说明调整点；为空则填 `null`。
-2. 首选译文必须地道自然。在 explanation_zh 解释它为什么适合说话对象、语气和场合；无补充语境时，注明默认假设。另给 2 个适用场景不同的变体，在 note_zh 写清何时选用。
-3. 短语连线切分（`clickable_segments`）：首选译文与所有变体译文都必须附带 `clickable_segments`。固定短语（如 `in a bad mood`、`get back to`、`sleep on it`）合并为单个 segment（`is_phrase: true`），实义单词单独切分（`is_phrase: false`，`query` 填原型），空格与标点 `query: null`，所有 `text` 拼接严格等于原句。
-4. 同境表达（`scene_companions`）：若中文句子含具体的生活或专业场景词，给出 3-4 个同场景高频英文表达及读音、中文简释、关系说明；无则返回 []。
-5. 复习卡严丝合缝：正面展示 `source_zh`，背面答案必须是 `primary_translation.en` 的完整整句与音频文本。
-6. usage_note_en 用英文解释首选译文的核心表达与适用语境。context_examples 提供 1–2 条运用同一表达或句型的双语场景例句。
-
-严格按以下 JSON Schema 输出，只返回 JSON 对象，保留所有字段，不添加 Markdown 围栏：
+private val TranslationShape = """
 {
   "query_type": "zh_sentence",
   "source_zh": "string",
@@ -206,20 +209,7 @@ private val TranslationPrompt = """
 }
 """.trimIndent()
 
-private val EnglishSentencePrompt = """
-你是一位擅长拆解英文原版句子与地道表达的英语教学专家。
-请根据用户输入的英文句子 `query` 及可选的 `user_context`（如“美剧台词”、“工作邮件”），输出严格合法的 JSON 数据。
-
-核心规范：
-1. 上下文强绑定：若 `user_context` 不为空，中文翻译和语境解析必须结合该上下文，并在 `context_adaptation_note` 说明；为空则填 `null`。
-2. 全句虚下划线切分（`source_segments`）：必须将用户输入的原英文句子无损切分为可点击片段。固定搭配/短语（如 `made up` -> `query: "make up"`、`is_phrase: true`）合并为单个 segment；实义单词各自切分（`query` 填词典原型）；空格标点 `query: null`。
-3. 句法与词块拆解：提炼 1-2 个可复用的句型骨架，并把句中值得学的生词或地道词块放入 `key_chunks`。
-4. 复习卡对齐：认读正面展示原英文句，背面展示地道中文译文与核心点拨；表达正面展示中文译文与提示词，背面还原原英文句。
-5. 若原句含具体生活或专业场景词，scene_companions 给出 3-4 个同场景高频英文表达及读音、中文简释、关系说明；无则返回 []。
-6. usage_note_en 用英文解释原句的核心表达与适用语境。context_examples 提供 1–2 条运用同一表达或句型的双语场景例句。
-7. 可选的 typos 只报告置信度高的英文拼写错误，包括上下文能确认的错词（如 "fill out this from" 的 "from" → "form"）。original 必须是原句中实际出现的完整词，suggestion 是正确拼写，reason 用中文简述原因。释义按原意解读，source_en 与 source_segments 仍保留用户原文。语法、措辞、专有名词、常见缩写和 gonna、wanna、tbh 等口语形式不算拼写错误。无错字时填 []，可在语气与场景中说明口语用法。
-
-严格按以下 JSON Schema 输出，只返回 JSON 对象，保留所有字段，不添加 Markdown 围栏：
+private val EnglishSentenceShape = """
 {
   "query_type": "en_sentence",
   "source_en": "string",
@@ -275,50 +265,3 @@ private val VisionPrompt = """
   "payload": {}
 }
 """.trimIndent()
-
-private const val WordOutputExample = """
-
-
-词条模板的实际 JSON 示例（只用于说明格式，按用户输入生成新内容）：
-{
-  "query_type":"word",
-  "source_zh":null,
-  "sub_type":null,
-  "english_equivalents":[],
-  "word":"hesitate",
-  "lemma":"hesitate",
-  "cultural_note_zh":null,
-  "tts_text":"hesitate",
-  "word_segments":[{"text":"hesitate","query":"hesitate","is_phrase":false}],
-  "syllables":"hes·i·tate",
-  "pos_tags":["verb"],
-  "frequency_level":"Common",
-  "cefr_level":"B2",
-  "phonetics":{"us":"ˈhez.ə.teɪt","uk":"ˈhez.ɪ.teɪt"},
-  "context_adaptation_note":null,
-  "core_image":{"zh":"伸手去按按钮，手指却停在半空。","en":"A fingertip pauses above the button."},
-  "grammar_skeleton":["hesitate to do something"],
-  "definitions":[{"pos":"v.","en":"To pause before acting because you are unsure.","zh":"犹豫","example":{"en":"She hesitated before opening the letter.","zh":"她犹豫了一下才拆开信。"}}],
-  "collocations":[],
-  "context_examples":[{
-    "scene":"讨论",
-    "en":"I hesitate before answering.",
-    "zh":"我回答前会犹豫一下。",
-    "tts_text":"I hesitate before answering.",
-    "clickable_segments":[{"text":"I ","query":null,"is_phrase":false},{"text":"hesitate","query":"hesitate","is_phrase":false},{"text":" before ","query":null,"is_phrase":false},{"text":"answering","query":"answer","is_phrase":false},{"text":".","query":null,"is_phrase":false}]
-  }],
-  "synonyms":[],
-  "scene_companions":[],
-  "etymology_network":{"root_analysis_zh":"来自拉丁语 haesitāre，有停顿、迟疑之意。","related_words":[{"word":"hesitation","pos":"n.","zh":"犹豫"}]},
-  "chinglish_warnings":[],
-  "review_card_summary":{
-    "recognition_front_example_en":"I hesitate before answering.",
-    "recognition_front_example_zh":"我回答前会犹豫一下。",
-    "recognition_example_segments":[{"text":"I ","query":null,"is_phrase":false},{"text":"hesitate","query":"hesitate","is_phrase":false},{"text":" before ","query":null,"is_phrase":false},{"text":"answering","query":"answer","is_phrase":false},{"text":".","query":null,"is_phrase":false}],
-    "expression_front_prompt_zh":"犹豫",
-    "expression_cloze_en":"I ___ before answering.",
-    "expression_cloze_answer_en":"I hesitate before answering.",
-    "back_quick_tip_zh":"接想做但有顾虑的动作时，可用 hesitate to 加动词原形。"
-  }
-}
-"""

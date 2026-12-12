@@ -84,7 +84,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun preloadSearchDictionary() { searchDictionary.start() }
+    suspend fun basicExampleWords(): Set<String> = searchDictionary.await().basicWords
 
     suspend fun suggest(text: String, personal: List<SearchSuggestion>): List<SearchSuggestion> =
         withContext(Dispatchers.Default) { searchDictionary.await().suggestions(text, personal) }
@@ -196,7 +196,8 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
 
     fun saveCardNote(id: String, note: String) = action {
         if (repository.updateNote(id, note)) {
-            mutableNotice.value = LocalizedText("已保存备注", "Note saved")
+            mutableNotice.value = if (note.isBlank()) LocalizedText("已删除备注", "Note deleted")
+                else LocalizedText("已保存备注", "Note saved")
         }
     }
 
@@ -305,8 +306,11 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun restore(uri: Uri) = action {
-        val count = repository.restore(uri)
-        mutableNotice.value = LocalizedText("已新增 $count 张卡片", "Imported $count cards")
+        val imported = repository.restore(uri)
+        mutableNotice.value = LocalizedText(
+            "已新增 ${imported.added} 张，更新 ${imported.updated} 张卡片解析",
+            "Imported ${imported.added} new cards and updated ${imported.updated} analyses",
+        )
     }
 
     fun clearNotice() {

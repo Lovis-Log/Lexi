@@ -1,7 +1,9 @@
 package io.github.lovislog.lexi
 
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +18,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -43,11 +52,7 @@ internal fun AppUpdateSettings(updates: AppUpdates) {
             val tag = update.release.tag
             SectionTitle(tr("发现新版 $tag", "New version $tag"))
             val notes = update.release.notes.trim()
-            if (notes.isNotEmpty()) {
-                Box(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
-                    Text(notes, style = MaterialTheme.typography.bodySmall)
-                }
-            }
+            if (notes.isNotEmpty()) ReleaseNotes(notes)
             if (update.downloadFailed) {
                 UpdateError(tr("下载失败或安装包校验未通过。可以重试。",
                     "The download or APK verification failed. You can try again."))
@@ -81,6 +86,48 @@ internal fun AppUpdateSettings(updates: AppUpdates) {
             }
         }
     }
+}
+
+private val NotesHeading = Regex("^#{1,6}\\s+(.+)$")
+private val NotesBullet = Regex("^([-*+] |\\d+\\. )(.+)$")
+private val NotesInline = Regex("\\*\\*(.+?)\\*\\*|`([^`]+)`|\\[([^]]+)]\\((https://[^)\\s]+)\\)")
+
+@Composable
+private fun ReleaseNotes(notes: String) {
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        notes.lineSequence().map(String::trim).filter(String::isNotBlank).forEach { line ->
+            val heading = NotesHeading.matchEntire(line)
+            val bullet = NotesBullet.matchEntire(line)
+            when {
+                heading != null -> Text(releaseNoteText(heading.groupValues[1]),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                bullet != null -> Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    val marker = bullet.groupValues[1].trim()
+                    Text(if (marker.length == 1) "•" else marker, style = MaterialTheme.typography.bodySmall)
+                    Text(releaseNoteText(bullet.groupValues[2]), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                }
+                else -> Text(releaseNoteText(line), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun releaseNoteText(line: String) = buildAnnotatedString {
+    var start = 0
+    for (match in NotesInline.findAll(line)) {
+        append(line.substring(start, match.range.first))
+        val (_, strong, code, label, url) = match.groupValues
+        when {
+            strong.isNotEmpty() -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(strong) }
+            code.isNotEmpty() -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(code) }
+            else -> withLink(LinkAnnotation.Url(url)) { append(label) }
+        }
+        start = match.range.last + 1
+    }
+    append(line.substring(start))
 }
 
 @Composable

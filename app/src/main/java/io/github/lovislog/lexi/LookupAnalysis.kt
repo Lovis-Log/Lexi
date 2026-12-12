@@ -355,18 +355,20 @@ private fun LookupInput.decodeWord(
     val raw = lexiJson.decodeFromJsonElement<WordAnalysis>(JsonObject(data))
     raw.invalidField()?.let { throw AnalysisFormatFailure(it) }
     val chinese = type == "zh_term"
+    if (raw.definitions.any { !it.en.isEnglishExpression() }) throw AnalysisFormatFailure("definitions.en")
     val lemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
     if (!chinese) {
         val missingExample = raw.definitions.indexOfFirst { it.example?.usableExample() == null }
         if (missingExample >= 0) throw AnalysisFormatFailure("definitions[$missingExample].example")
         if (lemma == null) throw AnalysisFormatFailure("lemma")
     }
-    val candidates = raw.englishEquivalents.filter { LookupInput(it.en).isValid() && !it.en.containsHan() }
+    val candidates = raw.englishEquivalents.filter { it.en.isEnglishExpression() }
         .distinctBy { it.en.lowercase() }.take(3).map { it.copy(example = it.example?.usableExample()) }
     val equivalents = if (chinese) candidates.ifEmpty {
         listOf(EnglishEquivalent(word, raw.phonetics.us, raw.phonetics.uk, raw.posTags.firstOrNull().orEmpty()))
     } else emptyList()
     val head = equivalents.firstOrNull()?.en ?: word
+    if (!head.isEnglishExpression()) throw AnalysisFormatFailure(if (chinese) "english_equivalents" else "word")
     val examples = raw.contextExamples.mapNotNull(Example::usableExample)
     val firstExample = examples.firstOrNull()
     val card = raw.reviewCardSummary
@@ -385,9 +387,13 @@ private fun LookupInput.decodeWord(
         contextExamples = examples,
         lemma = lemma,
         culturalNoteZh = raw.culturalNoteZh?.trim()?.takeIf { it.isNotBlank() && it.length <= 600 },
-        collocations = raw.collocations.map {
+        collocations = raw.collocations.filter { it.phrase.isEnglishExpression() }.map {
             it.copy(ttsText = it.ttsText.ifBlank { it.exampleEn }, clickableSegments = it.clickableSegments.alignedWith(it.exampleEn))
         },
+        synonyms = raw.synonyms.filter { it.word.isEnglishExpression() },
+        etymologyNetwork = raw.etymologyNetwork.copy(
+            relatedWords = raw.etymologyNetwork.relatedWords.filter { it.word.isEnglishExpression() },
+        ),
         sourceZh = if (chinese) raw.sourceZh?.takeIf(String::isNotBlank) ?: text else null,
         englishEquivalents = equivalents,
         chineseSubType = raw.chineseSubType?.takeIf { chinese && it in setOf("zh_vocab", "zh_idiom") },
@@ -406,8 +412,10 @@ private fun LookupInput.decodeWord(
     )
 }
 
+private fun String.isEnglishExpression() = Latin.containsMatchIn(this) && !containsHan() && LookupInput(this).isValid()
+
 private fun Example.usableExample(): Example? =
-    takeIf { en.isNotBlank() && zh.isNotBlank() && en.length <= 500 && zh.length <= 500 }?.copy(
+    takeIf { en.isEnglishExpression() && zh.isNotBlank() && en.length <= 500 && zh.length <= 500 }?.copy(
         ttsText = ttsText.ifBlank { en }, clickableSegments = clickableSegments.alignedWith(en),
     )
 
@@ -509,6 +517,7 @@ private fun JsonElement.schemaIssue(schema: JsonElement, path: String): String? 
                 val value = get(key)
                 when {
                     key == "example" && (value == null || value == JsonNull) -> null
+                    value == null && generatedByApp(key) -> null
                     value == null -> field
                     else -> value.schemaIssue(shape, field)
                 }

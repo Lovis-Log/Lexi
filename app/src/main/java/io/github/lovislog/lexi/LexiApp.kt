@@ -121,6 +121,8 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     var context by rememberSaveable { mutableStateOf("") }
     var contextVersion by rememberSaveable { mutableIntStateOf(0) }
     var editingLookup by rememberSaveable { mutableStateOf(false) }
+    var editQuery by rememberSaveable { mutableStateOf("") }
+    var editContext by rememberSaveable { mutableStateOf("") }
     var resultOpen by rememberSaveable { mutableStateOf(false) }
     var checkSpelling by rememberSaveable { mutableStateOf(false) }
     var composerAtTop by rememberSaveable { mutableStateOf(false) }
@@ -165,7 +167,6 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     }
 
     LaunchedEffect(Unit) {
-        model.preloadSearchDictionary()
         model.loadProvider()
         if (resultOpen && lookup == LookupState.Idle && query.isNotBlank()) runLookup()
     }
@@ -321,6 +322,11 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         model.photoOrigin = null
     }
 
+    fun openPhotos() {
+        navigationForward = true
+        showPhotos = true
+    }
+
     var pointer by remember(appearance.atmosphere) { mutableStateOf(Offset.Unspecified) }
     val trackPointer = if (appearance.atmosphere == Atmosphere.GRID) Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -391,8 +397,9 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                             showPhotos = false
                         },
                         onComplete = {
-                            model.photoOrigin?.let {
-                                rememberLocation(it.copy(query = "", context = "", lookup = LookupState.Idle, resultOpen = false))
+                            model.photoOrigin?.let { origin ->
+                                rememberLocation(if (origin.resultOpen) origin else origin.copy(query = "", context = "",
+                                    lookup = LookupState.Idle, resultOpen = false))
                             }
                             (lookup as? LookupState.Ready)?.result?.input?.let { input ->
                                 query = input.text
@@ -400,6 +407,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                             }
                             contextVersion++
                             resultOpen = true
+                            editingLookup = false
                             checkSpelling = false
                             photoSubmitted = false
                             model.photoOrigin = null
@@ -417,7 +425,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                         onVision = { image ->
                             if (!photoSubmitted) model.photoOrigin = location()
                             photoSubmitted = true
-                            model.searchImage(image, context)
+                            model.searchImage(image, if (editingLookup) editContext else context)
                         },
                     )
                     shown.resultVisit != null -> {
@@ -432,7 +440,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                             lastInput = LookupInput(query, context)
                         }
                         val displayedLookup = if (active) lookup else lastLookup
-                        Column(modifier.fillMaxHeight().padding(horizontal = 18.dp)) {
+                        Column(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
                             TextButton(onClick = ::goBack, enabled = active) { Text(tr("← 返回", "← Back")) }
                             Column(
                                 Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 16.dp),
@@ -441,17 +449,23 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                 val input = if (active) LookupInput(query, context) else lastInput
                                 if (input.text.isNotBlank()) {
                                     if (active && editingLookup) {
-                                        var draftQuery by rememberSaveable { mutableStateOf(input.text) }
-                                        var draftContext by rememberSaveable { mutableStateOf(input.context) }
-                                        SelectionLookupForm(
-                                            draftQuery, draftContext, loading = false,
-                                            onQuery = { draftQuery = it }, onContext = { draftContext = it },
-                                            onSearch = { openResult(LookupInput(draftQuery, draftContext).normalized(), true) },
+                                        LookupResultEditor(
+                                            editQuery, editContext, personalSearch, model::suggest,
+                                            onQuery = { editQuery = it }, onContext = { editContext = it },
+                                            onSearch = { candidate ->
+                                                val edited = LookupInput(candidate?.text ?: editQuery, editContext).normalized()
+                                                openResult(edited, checkOriginalSpelling = candidate == null)
+                                            },
+                                            onCamera = ::openPhotos,
+                                            onCancel = { editingLookup = false },
                                         )
-                                        TextButton(onClick = { editingLookup = false }) { Text(tr("取消编辑", "Cancel editing")) }
                                     } else {
                                         LookupInputHeader(input, onEdit = if (active && displayedLookup != LookupState.Loading) {
-                                            { editingLookup = true }
+                                            {
+                                                editQuery = input.text
+                                                editContext = input.context
+                                                editingLookup = true
+                                            }
                                         } else null)
                                     }
                                 }
@@ -496,10 +510,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                         contextVersion++
                                         openResult(input, checkOriginalSpelling = candidate == null)
                                     },
-                                    onCamera = {
-                                        navigationForward = true
-                                        showPhotos = true
-                                    },
+                                    onCamera = ::openPhotos,
                                     onRecentLookup = ::lookupAgain,
                                     onHistory = {
                                         navigationForward = true
@@ -538,6 +549,55 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
 }
 
 @Composable
+private fun LookupResultEditor(
+    query: String, context: String,
+    personal: List<SearchSuggestion>, suggest: suspend (String, List<SearchSuggestion>) -> List<SearchSuggestion>,
+    onQuery: (String) -> Unit, onContext: (String) -> Unit, onSearch: (SearchSuggestion?) -> Unit,
+    onCamera: () -> Unit, onCancel: () -> Unit,
+) {
+    val queryFocus = remember { FocusRequester() }
+    val contextFocus = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    var queryFocused by remember { mutableStateOf(false) }
+    var pendingFocus by remember { mutableStateOf<FocusRequester?>(queryFocus) }
+    LaunchedEffect(pendingFocus) {
+        val target = pendingFocus ?: return@LaunchedEffect
+        withFrameNanos {}
+        if (target.requestFocus()) keyboard?.show()
+        pendingFocus = null
+    }
+    val showSuggestions = queryFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0 && query.isNotBlank()
+    LookupSearchBar(
+        Modifier.fillMaxWidth(), query, context, active = true, contextVersion = 0,
+        queryFocus = queryFocus, contextFocus = contextFocus, onQuery = onQuery, onContext = onContext,
+        onFocusQuery = { pendingFocus = queryFocus },
+        onFocusContext = { pendingFocus = contextFocus },
+        onQueryFocused = { queryFocused = it },
+        suggestions = lookupSuggestions(query, showSuggestions, personal, suggest),
+        onSearch = onSearch,
+        onCamera = onCamera,
+    )
+    TextButton(onClick = {
+        focus.clearFocus()
+        keyboard?.hide()
+        onCancel()
+    }) { Text(tr("取消编辑", "Cancel editing")) }
+}
+
+@Composable
+private fun lookupSuggestions(
+    query: String, visible: Boolean, personal: List<SearchSuggestion>,
+    suggest: suspend (String, List<SearchSuggestion>) -> List<SearchSuggestion>,
+): List<SearchSuggestion> {
+    var matches by remember(visible, query) { mutableStateOf(emptyList<SearchSuggestion>()) }
+    LaunchedEffect(visible, query, personal) {
+        if (visible) matches = suggest(query, personal)
+    }
+    return matches
+}
+
+@Composable
 private fun LookupHome(
     modifier: Modifier, query: String, context: String, contextVersion: Int, history: List<HistoryEntry>,
     atTop: Boolean, recentExpanded: Boolean,
@@ -553,10 +613,7 @@ private fun LookupHome(
     var queryFocused by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showSuggestions = queryFocused && keyboardVisible && query.isNotBlank()
-    var matches by remember(showSuggestions, query) { mutableStateOf(emptyList<SearchSuggestion>()) }
-    LaunchedEffect(showSuggestions, query, personal) {
-        if (showSuggestions) matches = suggest(query, personal)
-    }
+    val matches = lookupSuggestions(query, showSuggestions, personal, suggest)
     val position = remember { Animatable(if (atTop) -1f else -0.48f) }
     var focusAfterMotion by remember { mutableStateOf<FocusRequester?>(null) }
     LaunchedEffect(atTop, focusAfterMotion) {

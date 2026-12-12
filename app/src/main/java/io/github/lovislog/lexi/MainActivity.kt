@@ -5,6 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.produceState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,7 +23,9 @@ class MainActivity : ComponentActivity() {
         val openSettings = intent.getBooleanExtra(OpenSettings, false)
         setContent {
             val appearance by model.appearance.collectAsStateWithLifecycle()
-            LexiTheme(appearance) { LexiApp(model, openSettings, onExit = ::finishAffinity) }
+            LexiTheme(appearance) {
+                ExampleVocabulary(model) { LexiApp(model, openSettings, onExit = ::finishAffinity) }
+            }
         }
     }
 }
@@ -42,7 +47,7 @@ class ProcessTextActivity : ComponentActivity() {
         setContent {
             val appearance by model.appearance.collectAsStateWithLifecycle()
             LexiTheme(appearance) {
-                SelectionWindow(
+                ExampleVocabulary(model) { SelectionWindow(
                     model,
                     selected = selected.take(801),
                     onClose = ::finish,
@@ -50,10 +55,16 @@ class ProcessTextActivity : ComponentActivity() {
                         startActivity(Intent(this, MainActivity::class.java).putExtra(OpenSettings, true))
                         finish()
                     },
-                )
+                ) }
             }
         }
     }
+}
+
+@Composable
+private fun ExampleVocabulary(model: LexiModel, content: @Composable () -> Unit) {
+    val basicWords by produceState(emptySet<String>(), model) { value = model.basicExampleWords() }
+    CompositionLocalProvider(LocalBasicExampleWords provides basicWords, content = content)
 }
 
 private const val OpenSettings = "io.github.lovislog.lexi.OPEN_SETTINGS"

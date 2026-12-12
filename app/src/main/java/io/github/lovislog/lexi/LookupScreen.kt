@@ -110,13 +110,6 @@ internal fun LookupSearchBar(
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                         decorationBox = { input ->
                             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text(
-                                    tr("输入单词、短语或例句…", "Enter a word, phrase, or sentence…"),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                                 input()
                             }
                         },
@@ -230,16 +223,20 @@ internal fun SelectionLookupForm(
 
     FrostedCard(Modifier.fillMaxWidth(), radius = 26) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BasicTextField(
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val tint = MaterialTheme.colorScheme.onSurfaceVariant
+                Canvas(Modifier.padding(top = 3.dp).size(20.dp)) { drawLookupMark(tint) }
+                BasicTextField(
                 value = query,
                 onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
-                modifier = Modifier.fillMaxWidth().semantics { contentDescription = queryLabel },
+                modifier = Modifier.weight(1f).semantics { contentDescription = queryLabel },
                 enabled = !loading,
                 minLines = 2,
                 maxLines = 5,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            )
+                )
+            }
             AnimatedVisibility(showContext) {
                 LookupContextField(context, onContext, enabled = !loading)
             }
@@ -392,8 +389,13 @@ internal fun LookupExplanation(
                     if (chineseTerm) {
                         Text(result.input.text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     } else {
-                        InteractiveEnglishText(answer.headSegments, answer.answerEn, onLookup,
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold))
+                        val headStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                        if (result.subType == LibrarySubType.SENTENCE || translation != null) {
+                            InteractiveEnglishText(answer.headSegments, answer.answerEn, onLookup,
+                                style = headStyle, highlightDifficult = true)
+                        } else {
+                            LinkedExpression(answer.answerEn, onLookup, headStyle, query = word?.lemma ?: answer.answerEn)
+                        }
                         val syllables = word?.syllables ?: answer.syllables
                         if (syllables.isNotBlank()) Text(syllables, style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurfaceVariant)
@@ -511,10 +513,13 @@ internal fun LookupExplanation(
                 ResultSectionLabel(tr("同境表达", "Related expressions"))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     answer.sceneCompanions.forEach { companion ->
-                        AssistChip(onClick = { onLookup(LookupInput(companion.en)) },
-                            label = {
-                                Text(companion.en + "  " + companion.zh, style = MaterialTheme.typography.labelLarge)
-                            }, shape = CircleShape)
+                        Surface(color = colors.surfaceVariant, shape = CircleShape) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LinkedExpression(companion.en, onLookup, MaterialTheme.typography.labelLarge)
+                                Text(companion.zh, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
             }
@@ -545,7 +550,7 @@ internal fun LookupExplanation(
         if (answer.collocations.isEmpty()) Text(noNotes, style = MaterialTheme.typography.bodyMedium)
         answer.collocations.forEachIndexed { index, entry ->
             if (index != 0) HorizontalDivider(color = colors.surfaceVariant)
-            ResultTerm(entry.label, entry.en)
+            ResultTerm(entry.label, entry.en, onLookup)
         }
     }
     FoldingCard(tr("近义词深度辨析", "Synonym distinctions"),
@@ -553,8 +558,8 @@ internal fun LookupExplanation(
         if (answer.synonymNotes.isEmpty() && answer.alternatives.isEmpty()) {
             Text(noNotes, style = MaterialTheme.typography.bodyMedium)
         }
-        answer.synonymNotes.forEach { ResultTerm(it.label, it.en) }
-        LinkedNotes(tr("类似表达", "Alternative expressions"), answer.alternatives)
+        answer.synonymNotes.forEach { ResultTerm(it.label, it.en, onLookup) }
+        LinkedNotes(tr("类似表达", "Alternative expressions"), answer.alternatives, onLookup)
     }
     FoldingCard(tr("词源词根 & 记忆网络", "Etymology & memory network"),
         trailing = tr("同根串联", "Related roots"), radius = 24) {
@@ -606,14 +611,8 @@ private fun ChineseEquivalentCards(
         ) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (index == 0) ResultSectionLabel(tr("首选表达", "Recommended expression"))
-                Text(
-                    candidate.en,
-                    Modifier.fillMaxWidth().clickable(onClickLabel = tr("查这个英文表达", "Look up this expression")) {
-                        onLookup(LookupInput(candidate.en))
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold, color = colors.primary,
-                )
+                LinkedExpression(candidate.en, onLookup,
+                    MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, color = colors.primary))
                 val ipa = listOf("US" to candidate.phoneticUs, "UK" to candidate.phoneticUk)
                     .mapNotNull { (accent, value) -> formatIpa(value).takeIf(String::isNotBlank)?.let { "$accent $it" } }
                 if (ipa.isNotEmpty()) Text(ipa.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
@@ -637,26 +636,42 @@ private fun WordSections(word: WordAnalysis, onLookup: (LookupInput) -> Unit) {
     if (word.collocations.isNotEmpty()) FoldingCard(tr("高频搭配", "Common collocations"), radius = 24) {
         word.collocations.forEach { entry ->
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                ResultTerm(entry.phrase, entry.meaningZh)
+                ResultTerm(entry.phrase, entry.meaningZh, onLookup)
                 ResultExample(entry.exampleEn, entry.exampleZh, entry.clickableSegments, onLookup)
             }
         }
     }
     if (word.synonyms.isNotEmpty()) FoldingCard(tr("近义词辨析", "Synonym distinctions"), radius = 24) {
         word.synonyms.forEach { entry ->
-            ResultTerm(entry.word, "${entry.differenceZh}\n${entry.contrastExample}")
+            ResultTerm(entry.word, entry.differenceZh, onLookup)
+            if (entry.contrastExample.isNotBlank()) ResultExample(entry.contrastExample, "", emptyList(), onLookup)
         }
     }
     val etymology = word.etymologyNetwork
     if (etymology.rootAnalysisZh.isNotBlank() || etymology.relatedWords.isNotEmpty()) {
         FoldingCard(tr("词源与同根词", "Etymology and related words"), radius = 24) {
             if (etymology.rootAnalysisZh.isNotBlank()) Text(etymology.rootAnalysisZh, style = MaterialTheme.typography.bodyMedium)
-            etymology.relatedWords.forEach { entry -> ResultTerm(entry.word, "${entry.pos}  ${entry.zh}") }
+            etymology.relatedWords.forEach { entry ->
+                if (entry.word.containsHan() && entry.zh.isNotBlank() && !entry.zh.containsHan()) {
+                    ResultTerm(entry.zh, "${entry.pos}  ${entry.word}", onLookup)
+                } else {
+                    ResultTerm(entry.word, "${entry.pos}  ${entry.zh}", onLookup)
+                }
+            }
         }
     }
     if (word.chinglishWarnings.isNotEmpty()) FoldingCard(tr("中式英语避坑", "Pitfalls for Mandarin speakers"), radius = 24) {
         word.chinglishWarnings.forEach { entry ->
-            ResultCaption("❌ ${entry.mistake}", "✅ ${entry.correction}\n${entry.reasonZh}")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("❌")
+                LinkedExpression(entry.mistake, onLookup,
+                    MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("✅")
+                LinkedAlternatives(entry.correction, onLookup, MaterialTheme.typography.bodyMedium)
+            }
+            Text(entry.reasonZh, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -670,16 +685,16 @@ private fun TranslationSections(translation: TranslationAnalysis, onLookup: (Loo
         }
     }
     FoldingCard(tr("可迁移句型", "Reusable sentence patterns"), radius = 24) {
-        translation.sentenceSkeletons.forEach { entry -> ResultTerm(entry.pattern, entry.meaningZh) }
+        translation.sentenceSkeletons.forEach { entry -> ResultTerm(entry.pattern, entry.meaningZh, onLookup) }
     }
     FoldingCard(tr("核心词块", "Key chunks"), radius = 24) {
         translation.keyChunks.forEach { entry ->
-            ResultTerm(entry.chunk, "${entry.meaningZh}\n${entry.usageNoteZh}")
+            ResultTerm(entry.chunk, "${entry.meaningZh}\n${entry.usageNoteZh}", onLookup)
         }
     }
     FoldingCard(tr("中式直译避坑", "Literal translation pitfalls"), radius = 24) {
         val pitfall = translation.chinglishPitfall
-        ResultCaption("❌ ${pitfall.badTranslation}", pitfall.reasonZh)
+        ResultTerm(pitfall.badTranslation, pitfall.reasonZh, onLookup)
     }
 }
 
@@ -689,8 +704,11 @@ private fun ResultExample(
     en: String, note: String, segments: List<EnglishSegment>, onLookup: (LookupInput) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        InteractiveEnglishText(segments, en, onLookup, style = MaterialTheme.typography.bodyMedium)
-        Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        InteractiveEnglishText(segments, en, onLookup, style = MaterialTheme.typography.bodyMedium,
+            highlightDifficult = true)
+        if (note.isNotBlank()) {
+            Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -698,14 +716,14 @@ private fun ResultExample(
 private fun EnglishSentenceSections(sentence: EnglishSentenceAnalysis, onLookup: (LookupInput) -> Unit) {
     FoldingCard(tr("句法拆解", "Sentence structure"), initiallyExpanded = true, radius = 24) {
         Text(sentence.grammarBreakdownZh, style = MaterialTheme.typography.bodyMedium)
-        sentence.sentenceSkeletons.forEach { ResultCaption(it.pattern, it.meaningZh) }
+        sentence.sentenceSkeletons.forEach { ResultTerm(it.pattern, it.meaningZh, onLookup) }
     }
     if (sentence.keyChunks.isNotEmpty()) FoldingCard(tr("核心词块", "Key chunks"), radius = 24) {
         sentence.keyChunks.forEach { entry ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(entry.inSentence, Modifier.clickable { onLookup(LookupInput(entry.chunk, sentence.sourceEn)) },
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary)
+                LinkedExpression(entry.inSentence, onLookup,
+                    MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    query = entry.chunk, context = sentence.sourceEn)
                 Text(entry.meaningZh + "\n" + entry.usageNoteZh, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -727,13 +745,36 @@ private fun ResultCaption(label: String, body: String, modifier: Modifier = Modi
 }
 
 @Composable
-private fun ResultTerm(term: String, meaning: String) {
+private fun ResultTerm(term: String, meaning: String, onLookup: (LookupInput) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(term, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        LinkedAlternatives(term, onLookup, MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
         if (meaning.isNotBlank()) {
             Text(meaning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+@Composable
+private fun LinkedAlternatives(
+    text: String, onLookup: (LookupInput) -> Unit, style: androidx.compose.ui.text.TextStyle,
+) {
+    val pieces = remember(text) {
+        val separators = Regex("""[;；]|\s+/\s+""")
+        buildList {
+            var start = 0
+            for (separator in separators.findAll(text)) {
+                val term = text.substring(start, separator.range.first)
+                if (term.isNotBlank()) add(EnglishSegment(term, term.trim(), true))
+                else if (term.isNotEmpty()) add(EnglishSegment(term, null, false))
+                add(EnglishSegment(separator.value, null, false))
+                start = separator.range.last + 1
+            }
+            val term = text.substring(start)
+            if (term.isNotBlank()) add(EnglishSegment(term, term.trim(), true))
+            else if (term.isNotEmpty()) add(EnglishSegment(term, null, false))
+        }
+    }
+    InteractiveEnglishText(pieces, text, onLookup, style = style, lookupContext = "")
 }
 
 @Composable
@@ -803,12 +844,12 @@ internal fun Examples(examples: List<Example>, onLookup: (LookupInput) -> Unit) 
 }
 
 @Composable
-internal fun LinkedNotes(title: String, entries: List<Alternative>) {
+internal fun LinkedNotes(title: String, entries: List<Alternative>, onLookup: (LookupInput) -> Unit) {
     if (entries.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         SectionTitle(title)
         entries.forEach { entry ->
-            ResultTerm(entry.label, entry.en)
+            ResultTerm(entry.label, entry.en, onLookup)
         }
     }
 }

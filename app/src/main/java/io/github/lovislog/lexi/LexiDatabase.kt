@@ -62,6 +62,9 @@ internal interface LexiDao {
     @Query("SELECT * FROM lookup_cache WHERE id = :id AND version = :version")
     suspend fun cached(id: String, version: Int): CachedLookup?
 
+    @Query("SELECT * FROM lookup_cache WHERE id = :id")
+    suspend fun cachedAnyVersion(id: String): CachedLookup?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun cache(lookup: CachedLookup)
 
