@@ -3,19 +3,9 @@ package io.github.lovislog.lexi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +35,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -57,7 +46,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
@@ -125,7 +113,7 @@ internal fun ReviewPage(
             .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        PageTitle(tr("复习", "Review"), Page.REVIEW)
+        PageTitle(tr("复习", "Review"))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
             Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
@@ -208,7 +196,7 @@ private fun ReviewCard(
     var showHints by rememberSaveable { mutableStateOf(false) }
     val angle by animateFloatAsState(
         if (flipped) 180f else 0f,
-        spring(dampingRatio = 0.84f, stiffness = 260f),
+        spring(dampingRatio = 0.76f, stiffness = 295f),
         label = "Card flip",
     )
     val back = angle > 90f
@@ -250,6 +238,8 @@ private fun ReviewCard(
                     rotationY = if (angle <= 90f) angle else angle - 180f
                     cameraDistance = 16f * density
                 }
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surface)
                 .drawWithContent {
                     drawContent()
                     if (glareAlpha > 0.005f) {
@@ -264,13 +254,12 @@ private fun ReviewCard(
                     }
                 },
             radius = 26,
-            variant = GlassVariant.CHROME,
         ) {
             Column(
                 Modifier.fillMaxWidth().heightIn(min = 286.dp)
                     .clickable(
                         interactionSource = flipInteraction,
-                        indication = LocalIndication.current,
+                        indication = null,
                         onClickLabel = flipLabel,
                     ) { flipped = !flipped }
                     .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -324,7 +313,6 @@ private fun ReviewCard(
                     modifier = Modifier.weight(1f).liquidPress(interaction, pressedScale = 0.95f),
                     shape = RoundedCornerShape(18.dp),
                     color = bg,
-                    border = BorderStroke(1.dp, ink.copy(alpha = if (glass.isDark) 0.28f else 0.16f)),
                 ) {
                     Column(Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -378,7 +366,7 @@ internal fun LibraryPage(
     var kind by rememberSaveable { mutableStateOf<ContentKind?>(null) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var pausedOnly by rememberSaveable(managing) { mutableStateOf(false) }
-    var selectedIds by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
+    var selectedIds by rememberSaveable(managing) { mutableStateOf<List<String>>(arrayListOf()) }
     var confirmDelete by rememberSaveable(managing) { mutableStateOf(false) }
     val accordion = rememberDateAccordion()
     val libraryScroll = rememberLazyListState()
@@ -422,7 +410,7 @@ internal fun LibraryPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        PageTitle(tr("词库", "Library"), Page.LIBRARY)
+                        PageTitle(tr("词库", "Library"))
                         if (shownManaging) Tag(tr("管理模式", "Manage mode"))
                     }
                     FlowRow(
@@ -448,10 +436,10 @@ internal fun LibraryPage(
                                 },
                                 shape = CircleShape,
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                border = BorderStroke(1.dp, glass.rimTopLeft),
+                                border = null,
                                 colors = ButtonDefaults.outlinedButtonColors(
                                     containerColor = glass.cardFillTop,
-                                    contentColor = colors.onSurface,
+                                    contentColor = colors.primary,
                                 ),
                             ) { Text(tr("管理", "Manage")) }
                         }
@@ -492,18 +480,18 @@ internal fun LibraryPage(
             if (!shownManaging) header()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (shownManaging) 88.dp else dockBottom + 20.dp),
+                    Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (shownManaging) 12.dp else dockBottom + 20.dp),
                     state = if (shownManaging) managementScroll else libraryScroll,
                 ) {
                     if (shownManaging) item(key = "manage-header") { header() }
                     if (visible.isEmpty()) item {
                         Text(if (cards.isEmpty()) tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here.")
                             else tr("当前筛选下暂无词句", "No cards match these filters"),
-                            modifier = Modifier.padding(horizontal = 18.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     groups.forEach { (day, entries) ->
-                        dateGroup(day, entries, accordion, 10.dp, SavedCard::id, horizontalPadding = 18.dp) { card ->
+                        dateGroup(day, entries, accordion, SavedCard::id, horizontalPadding = 18.dp) { card ->
                             LibraryRow(card, checked = if (shownManaging) card.id in selection else null, enabled = !shownManaging || !working) {
                                 if (shownManaging) {
                                     val ids = if (card.id in selection) selection - card.id else selection + card.id
@@ -530,7 +518,10 @@ internal fun LibraryPage(
                     LinearProgressIndicator(progress = { (current - 1f) / total }, modifier = Modifier.fillMaxWidth())
                 }
             }
-            if (shownManaging) FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
+            if (shownManaging) FrostedCard(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 9.dp),
+                radius = 24, variant = GlassVariant.CHROME,
+            ) {
                 Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     FilledTonalButton(
                         onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
@@ -589,59 +580,13 @@ private val LibrarySubType.libraryKind: ContentKind
 private fun LibraryFilters(
     filter: LibraryFilter, onFilter: (LibraryFilter) -> Unit, kind: ContentKind?, onKind: (ContentKind?) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    FrostedCard(Modifier.fillMaxWidth(), radius = 26, variant = GlassVariant.CHROME) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).selectableGroup()) {
-            val gap = 4.dp
-            val choices = LibraryFilter.entries
-            val tabWidth = (maxWidth - gap * (choices.size - 1)) / choices.size
-            val offset = animateDpAsState(
-                (tabWidth + gap) * filter.ordinal,
-                spring(dampingRatio = 0.80f, stiffness = 420f),
-                label = "Library language indicator",
-            )
-            Box(Modifier.matchParentSize()) {
-                LiquidGlassLens(
-                    modifier = Modifier.offset { IntOffset(offset.value.roundToPx(), 0) }
-                        .width(tabWidth).fillMaxHeight(),
-                    cornerRadius = 22.dp,
-                    activeLift = 0f,
-                    useSceneBackdrop = false,
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                choices.forEach { choice ->
-                    val selected = choice == filter
-                    val interaction = remember { MutableInteractionSource() }
-                    val textColor by animateColorAsState(
-                        if (selected) colors.primary else colors.onSurfaceVariant,
-                        label = "Library language text color",
-                    )
-                    Box(
-                        Modifier.weight(1f).heightIn(min = 42.dp)
-                            .liquidPress(interaction, pressedScale = 0.94f)
-                            .clip(CircleShape)
-                            .selectable(
-                                selected = selected,
-                                interactionSource = interaction,
-                                indication = null,
-                                role = Role.Tab,
-                                onClick = { onFilter(choice) },
-                            )
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            tr(choice.zh, choice.en),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = textColor,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    val choices = LibraryFilter.entries
+    LiquidSelector(
+        labels = choices.map { tr(it.zh, it.en) },
+        selectedIndex = filter.ordinal,
+        onSelect = { onFilter(choices[it]) },
+        style = SelectorStyle.SECTION,
+    )
     LibraryTypeFilters(kind, onKind)
 }
 
@@ -662,12 +607,10 @@ private fun LibraryTypeFilters(kind: ContentKind?, onKind: (ContentKind?) -> Uni
             chipBounds.values.forEach { chip ->
                 val corner = CornerRadius(chip.height / 2f)
                 drawRoundRect(glass.cardFillTop, chip.topLeft, chip.size, corner)
-                drawRoundRect(glass.insetBorder, chip.topLeft, chip.size, corner, style = Stroke(1.dp.toPx()))
             }
             indicator?.value?.let { pill ->
                 val corner = CornerRadius(pill.height / 2f)
                 drawRoundRect(colors.primaryContainer, pill.topLeft, pill.size, corner)
-                drawRoundRect(glass.lensRimTop, pill.topLeft, pill.size, corner, style = Stroke(1.dp.toPx()))
             }
         },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -682,7 +625,7 @@ private fun LibraryTypeFilters(kind: ContentKind?, onKind: (ContentKind?) -> Uni
             Box(
                 Modifier.onGloballyPositioned { coordinates ->
                     chipBounds[type] = Rect(coordinates.positionInParent(), coordinates.size.toSize())
-                }.heightIn(min = 36.dp).clip(CircleShape)
+                }.heightIn(min = 40.dp).clip(CircleShape)
                     .selectable(selected, role = Role.Tab, onClick = { onKind(type) })
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
@@ -731,24 +674,22 @@ private fun LibraryRow(card: SavedCard, checked: Boolean?, enabled: Boolean, onC
     }
     val interaction = if (checked == null) Modifier.clickable(onClickLabel = tr("查看详情", "Open details"), onClick = onClick)
     else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
-    FrostedCard(Modifier.fillMaxWidth(), radius = 18) {
-        Row(Modifier.fillMaxWidth().then(interaction).background(when {
-            checked == true -> colors.primaryContainer.copy(alpha = 0.6f)
-            card.archived -> colors.surfaceVariant.copy(alpha = 0.43f)
-            else -> Color.Transparent
-        }).padding(horizontal = 13.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (checked != null) RadioButton(selected = checked, onClick = null, enabled = enabled)
-            Box(Modifier.size(8.dp).background(if (card.archived) colors.outline else dot, CircleShape))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (chinese) card.result.chineseHeadword else answer.answerEn,
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(meaning, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            if (card.archived) Tag(tr("已暂停", "Paused"))
+    Row(Modifier.fillMaxWidth().then(interaction).background(when {
+        checked == true -> colors.primaryContainer.copy(alpha = 0.6f)
+        card.archived -> colors.surfaceVariant.copy(alpha = 0.43f)
+        else -> Color.Transparent
+    }).padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (checked != null) Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Box(Modifier.size(8.dp).background(if (card.archived) colors.outline else dot, CircleShape))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (chinese) card.result.chineseHeadword else answer.answerEn,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(meaning, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        if (card.archived) Tag(tr("已暂停", "Paused"))
     }
 }
 
@@ -870,7 +811,7 @@ internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit) {
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-        border = BorderStroke(1.dp, if (selected) glass.lensRimTop else glass.insetBorder),
+        border = null,
     )
 }
 

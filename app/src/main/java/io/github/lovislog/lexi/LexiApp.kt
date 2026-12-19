@@ -7,27 +7,17 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ScrollState
@@ -39,37 +29,29 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,10 +60,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 internal enum class Page(val label: LocalizedText) {
     LOOKUP(LocalizedText("查词", "Lookup")),
@@ -232,6 +211,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     }
 
     fun closeHistory() {
+        lastTransitionWasTab = false
         if (historyOpen) resetPage(Page.LOOKUP, history = true)
         navigationForward = false
         historyOpen = false
@@ -386,8 +366,10 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     } else Modifier
     val ambientLayer = rememberGraphicsLayer()
     val sceneLayer = rememberGraphicsLayer()
-    val dockVisible = !showPhotos && (page != Page.LIBRARY || !managingLibrary)
-    val dockBottomInset = if (dockVisible) 98.dp else 0.dp
+    val managing = (page == Page.LIBRARY && managingLibrary) || (historyOpen && managingHistory)
+    val dockVisible = !showPhotos && !managing
+    val dockHeight = if (dockVisible) 98.dp else 0.dp
+    val dockBottomInset = dockHeight + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onBackground,
@@ -395,9 +377,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         LocalDockBottomInset provides dockBottomInset,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(trackPointer)) {
-            // Tier-1 + Tier-2 live GPU backdrop capture:
-            // - ambientLayer records background + aurora for in-page glass cards
-            // - sceneLayer records full-bleed scrolling pages so the floating Liquid Glass dock blurs & refracts live content!
+            // Keep both recording layers below the dock to avoid sampling the dock itself.
             Box(
                 Modifier.fillMaxSize().drawWithContent {
                     sceneLayer.record { this@drawWithContent.drawContent() }
@@ -426,8 +406,6 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                     contentAlignment = Alignment.TopCenter,
                     transitionSpec = {
                         val isTopLevelTabSwitch = lastTransitionWasTab &&
-                            initialState.resultVisit == null && targetState.resultVisit == null &&
-                            !initialState.history && !targetState.history &&
                             !initialState.photo && !targetState.photo
                         if (isTopLevelTabSwitch) tabCrossfade()
                         else screenSlide(navigationForward, layoutDirection)
@@ -555,7 +533,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                             when (shown.page) {
                                 Page.LOOKUP ->
                                     LookupHome(
-                                        modifier.padding(bottom = dockBottomInset),
+                                        modifier,
                                         query, context, contextVersion, history, composerAtTop, recentExpanded,
                                         personalSearch, model::suggest,
                                         onMoveToTop = {
@@ -577,6 +555,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                         onCamera = ::openPhotos,
                                         onRecentLookup = ::lookupAgain,
                                         onHistory = {
+                                            lastTransitionWasTab = false
                                             navigationForward = true
                                             managingHistory = false
                                             historyOpen = true
@@ -597,12 +576,11 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 }
             }
 
-            // Floating overlay chrome: sits ABOVE sceneLayer so it refracts & blurs live scrolling content!
             SnackbarHost(
                 snackbar,
                 Modifier.align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = if (page == Page.LIBRARY && managingLibrary) 86.dp else dockBottomInset + 8.dp),
+                    .padding(bottom = if (managing) 86.dp else dockHeight + 8.dp),
             )
 
             AnimatedVisibility(
@@ -614,8 +592,18 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 ) + fadeIn(tween(200)),
                 exit = shrinkVertically(tween(200), shrinkTowards = Alignment.Bottom) + fadeOut(tween(160)),
             ) {
-                FloatingNavigation(page, appearance.reviewEnabled) { selected ->
-                    if (selected == Page.LOOKUP) {
+                FloatingNavigation(page, historyOpen, appearance.reviewEnabled) { tab ->
+                    val selected = tab.page
+                    if (tab == DockTab.HISTORY) {
+                        if (!historyOpen) {
+                            focus.clearFocus(force = true)
+                            keyboard?.hide()
+                            openAi = false
+                            managingHistory = false
+                            navigateTo(Page.LOOKUP, fromTab = true)
+                            historyOpen = true
+                        }
+                    } else if (selected == Page.LOOKUP) {
                         if (page == Page.LOOKUP || !resultOpen) {
                             backStack.clear()
                             resetPage(Page.LOOKUP)
@@ -680,28 +668,31 @@ private fun LookupHome(
     val matches = lookupSuggestions(query, showSuggestions, personal, suggest)
     val position = remember { Animatable(if (atTop) 0f else 1f) }
     var focusAfterMotion by remember { mutableStateOf<FocusRequester?>(null) }
-    LaunchedEffect(atTop, focusAfterMotion) {
+    LaunchedEffect(atTop) {
         val anchor = if (atTop) 0f else 1f
-        val moved = position.value != anchor
-        if (moved) position.animateTo(
-            anchor,
-            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
-        )
-        if (atTop) focusAfterMotion?.let { target ->
-            if (!moved && target == contextFocus) delay(100)
-            withFrameNanos {}
-            if (target.requestFocus()) keyboard?.show()
-            focusAfterMotion = null
-        }
+        position.animateTo(anchor, spring(dampingRatio = 0.85f, stiffness = 530f))
     }
 
-    Box(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
+    LaunchedEffect(atTop, focusAfterMotion) {
+        val target = focusAfterMotion ?: return@LaunchedEffect
+        if (atTop) {
+            withFrameNanos {}
+            if (target.requestFocus()) keyboard?.show()
+        }
+        focusAfterMotion = null
+    }
+
+    val safeBottom = WindowInsets.ime.union(WindowInsets(bottom = LocalDockBottomInset.current))
+    Box(
+        modifier.fillMaxHeight().windowInsetsPadding(safeBottom).padding(horizontal = 18.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         Column(
             Modifier.widthIn(max = 480.dp).fillMaxWidth()
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints)
                     val freeSpace = (constraints.maxHeight - placeable.height).coerceAtLeast(0)
-                    val centeredY = (freeSpace * 0.26f).roundToInt()
+                    val centeredY = (freeSpace * 0.34f).roundToInt()
                     val y = (centeredY * position.value).roundToInt()
                     layout(constraints.maxWidth, constraints.maxHeight) {
                         val x = ((constraints.maxWidth - placeable.width) / 2f).roundToInt().coerceAtLeast(0)
@@ -806,8 +797,9 @@ internal fun SelectionWindow(
         previous.removeLastOrNull()?.let(::restoreLookup)
     }
 
-    LiquidGlassSurface(
-        modifier = Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.78f),
+    val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    LiquidGlassBackdrop(
+        modifier = Modifier.fillMaxWidth().heightIn(max = windowHeight * 0.78f),
         shape = RoundedCornerShape(28.dp),
         cornerRadius = 28.dp,
         variant = GlassVariant.SHEET,
@@ -900,202 +892,78 @@ private fun BrandHeading(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun PageTitle(name: String, page: Page? = null) {
-    Row(
+internal fun PageTitle(name: String) {
+    Box(
         Modifier.heightIn(min = 48.dp).semantics { heading() },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        if (page != null) PageIcon(page, MaterialTheme.colorScheme.primary, Modifier.size(27.dp))
         Text(name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
     }
 }
 
+internal enum class DockTab(val page: Page) {
+    HISTORY(Page.LOOKUP), REVIEW(Page.REVIEW), LOOKUP(Page.LOOKUP), LIBRARY(Page.LIBRARY), SETTINGS(Page.SETTINGS);
+
+    companion object {
+        private val compact = listOf(LIBRARY, LOOKUP, SETTINGS)
+        fun visible(reviewEnabled: Boolean): List<DockTab> = if (reviewEnabled) entries else compact
+    }
+}
+
 @Composable
-private fun FloatingNavigation(page: Page, reviewEnabled: Boolean, select: (Page) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val haptics = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val tabs = remember(reviewEnabled) {
-        if (reviewEnabled) Page.entries else Page.entries.filter { it != Page.REVIEW }
-    }
-    val selectedIndex = tabs.indexOf(page).coerceAtLeast(0)
-
-    // Locked-120fps iOS 26 interactive dock: synchronous 1:1 finger tracking + taut spring settle.
-    val settledIndex = remember { Animatable(selectedIndex.toFloat()) }
-    var dragIndex by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
-    var touching by remember { mutableStateOf(false) }
-    var dragging by remember { mutableStateOf(false) }
-    var smoothedVel by remember { mutableFloatStateOf(0f) }
-    var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
-    val currentSelect by rememberUpdatedState(select)
-
-    LaunchedEffect(selectedIndex, dragging) {
-        if (!dragging) {
-            hoveredIndex = selectedIndex
-            settledIndex.snapTo(dragIndex)
-            settledIndex.animateTo(
-                selectedIndex.toFloat(),
-                spring(dampingRatio = 0.80f, stiffness = 420f),
-            )
-            dragIndex = selectedIndex.toFloat()
-        }
-    }
-
-    val lift by animateFloatAsState(
-        targetValue = when {
-            dragging -> 1f
-            touching -> 0.55f
-            else -> 0f
-        },
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
-        label = "Dock lens lift",
-    )
-    val stretch by animateFloatAsState(
-        targetValue = if (dragging) (abs(smoothedVel) / 70f).coerceIn(0f, 0.065f) else 0f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
-        label = "Dock velocity stretch",
-    )
-
+private fun FloatingNavigation(
+    page: Page, historyOpen: Boolean, reviewEnabled: Boolean, select: (DockTab) -> Unit,
+) {
+    val tabs = DockTab.visible(reviewEnabled)
+    val selected = if (historyOpen && reviewEnabled) tabs.indexOf(DockTab.HISTORY)
+        else tabs.indexOfFirst { it != DockTab.HISTORY && it.page == page }
     Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        LiquidGlassBackdrop(
-            modifier = Modifier.widthIn(max = 500.dp).fillMaxWidth(),
-            shape = CircleShape,
-            cornerRadius = 34.dp,
-            variant = GlassVariant.CHROME,
-            useSceneBackdrop = true,
-            blurRadius = 22.dp,
-            refraction = 7.dp,
-            dispersion = 1.1.dp,
-        ) {
-            BoxWithConstraints(
-                Modifier.padding(5.dp).selectableGroup()
-                    .pointerInput(tabs) {
-                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                        val tabPx = widthPx / tabs.size
-                        val slop = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            touching = true
-                            smoothedVel = 0f
-                            val startX = down.position.x
-                            val downTab = (startX / tabPx).toInt().coerceIn(0, tabs.lastIndex)
-                            hoveredIndex = downTab
-                            var totalMove = 0f
-                            var movedIntoDrag = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (change.changedToUpIgnoreConsumed()) {
-                                    val target = if (movedIntoDrag) hoveredIndex else downTab
-                                    if (!movedIntoDrag) dragIndex = settledIndex.value
-                                    dragging = false
-                                    touching = false
-                                    smoothedVel = 0f
-                                    if (target != selectedIndex || tabs[target] == Page.LOOKUP) {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    currentSelect(tabs[target])
-                                    break
-                                }
-                                val delta = change.positionChange()
-                                totalMove += abs(delta.x)
-                                if (!movedIntoDrag && totalMove > slop * 0.45f) {
-                                    movedIntoDrag = true
-                                    dragging = true
-                                    dragIndex = ((change.position.x / tabPx) - 0.5f)
-                                        .coerceIn(0f, (tabs.size - 1).toFloat())
-                                }
-                                if (movedIntoDrag) {
-                                    change.consume()
-                                    smoothedVel = smoothedVel * 0.72f + delta.x * 0.28f
-                                    val targetPos = ((change.position.x / tabPx) - 0.5f)
-                                        .coerceIn(0f, (tabs.size - 1).toFloat())
-                                    val nextHover = targetPos.roundToInt().coerceIn(0, tabs.lastIndex)
-                                    if (nextHover != hoveredIndex) {
-                                        hoveredIndex = nextHover
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    dragIndex = targetPos
-                                }
-                            }
-                            dragging = false
-                            touching = false
-                            smoothedVel = 0f
-                        }
-                    },
-            ) {
-                val tabWidth = maxWidth / tabs.size
-                val tabWidthPx = with(density) { tabWidth.toPx() }
-                LiquidGlassLens(
-                    modifier = Modifier
-                        .offset {
-                            val pos = if (dragging) dragIndex else settledIndex.value
-                            IntOffset((pos * tabWidthPx).roundToInt(), 0)
-                        }
-                        .width(tabWidth)
-                        .height(54.dp)
-                        .graphicsLayer {
-                            scaleX = 1f + 0.04f * lift + stretch
-                            scaleY = 1f + 0.05f * lift - stretch * 0.45f
-                        },
-                    cornerRadius = 27.dp,
-                    activeLift = lift,
-                    useSceneBackdrop = true,
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    tabs.forEachIndexed { idx, tab ->
-                        val active = if (dragging) idx == hoveredIndex else tab == page
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (active && dragging) 1.09f else if (active) 1.03f else 1f,
-                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
-                            label = "Tab icon scale",
-                        )
-                        val color = if (active) colors.primary else colors.onSurfaceVariant
-                        Column(
-                            Modifier.weight(1f).height(54.dp)
-                                .clip(CircleShape)
-                                .semantics(mergeDescendants = true) {
-                                    role = Role.Tab
-                                    selected = active
-                                },
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
-                                PageIcon(tab, color)
-                            }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                tab.label.display(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = color,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                            )
-                        }
-                    }
-                }
-            }
+        LiquidSelector(
+            labels = tabs.map { if (it == DockTab.HISTORY) tr("历史", "History") else it.page.label.display() },
+            selectedIndex = selected.coerceAtLeast(0),
+            onSelect = { select(tabs[it]) },
+            modifier = Modifier.widthIn(max = if (reviewEnabled) 460.dp else 360.dp).fillMaxWidth(),
+            style = SelectorStyle.DOCK,
+        ) { index, tint ->
+            val item = tabs[index]
+            if (item == DockTab.HISTORY) HistoryIcon(tint)
+            else PageIcon(item.page, tint, Modifier.size(if (item == DockTab.LOOKUP) 30.dp else 23.dp))
         }
     }
 }
 
 @Composable
-private fun PageIcon(page: Page, color: Color, modifier: Modifier = Modifier.size(22.dp)) {
+private fun HistoryIcon(color: Color) {
+    Canvas(Modifier.size(23.dp)) {
+        val u = size.width / 24f
+        val stroke = Stroke(1.9f * u, cap = StrokeCap.Round)
+        fun line(x: Float, y: Float, x2: Float, y2: Float) =
+            drawLine(color, Offset(x, y) * u, Offset(x2, y2) * u, stroke.width, StrokeCap.Round)
+        drawArc(color, 194f, 308f, false, Offset(3f, 3f) * u, Size(18f, 18f) * u, style = stroke)
+        line(2.6f, 5.8f, 2.6f, 10f)
+        line(2.6f, 10f, 6.8f, 10f)
+        line(12f, 7.5f, 12f, 12f)
+        line(12f, 12f, 15.3f, 14f)
+    }
+}
+
+@Composable
+private fun PageIcon(page: Page, color: Color, modifier: Modifier) {
     Canvas(modifier) {
         val unit = size.width / 24f
-        val stroke = Stroke(1.6f * unit)
+        val stroke = Stroke(1.85f * unit, cap = StrokeCap.Round)
         when (page) {
             Page.LOOKUP -> {
                 drawLookupMark(color)
             }
             Page.REVIEW -> {
-                drawRoundRect(color, Offset(5f * unit, 3f * unit), Size(14f * unit, 18f * unit), CornerRadius(2f * unit), style = stroke)
-                drawLine(color, Offset(9f * unit, 9f * unit), Offset(15f * unit, 9f * unit), stroke.width)
-                drawLine(color, Offset(9f * unit, 14f * unit), Offset(13f * unit, 14f * unit), stroke.width)
+                drawLine(color, Offset(7f, 2f) * unit, Offset(17f, 2f) * unit, stroke.width, StrokeCap.Round)
+                drawRoundRect(color, Offset(4f, 5.5f) * unit, Size(16f, 16f) * unit, CornerRadius(3f * unit), style = stroke)
+                drawLine(color, Offset(8.5f, 11f) * unit, Offset(15.5f, 11f) * unit, stroke.width, StrokeCap.Round)
+                drawLine(color, Offset(8.5f, 15.5f) * unit, Offset(12f, 15.5f) * unit, stroke.width, StrokeCap.Round)
             }
             Page.LIBRARY -> {
                 for (x in listOf(4f, 10f, 16f)) {

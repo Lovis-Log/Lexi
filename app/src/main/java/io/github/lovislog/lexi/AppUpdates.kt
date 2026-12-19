@@ -29,12 +29,12 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-private const val PREVIEW_PACKAGE = "io.github.lovislog.lexi.refactorcheck"
+private const val PUBLISHED_PACKAGE = "io.github.lovislog.lexi.refactorcheck"
 private const val RELEASES_API = "https://api.github.com/repos/Lovis-Log/Lexi/releases?per_page=100"
 private const val RELEASES_DOWNLOAD = "https://github.com/Lovis-Log/Lexi/releases/download"
 private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
-internal data class PreviewUpdate(
+internal data class AppUpdate(
     val tag: String,
     val notes: String,
     val apkName: String,
@@ -49,10 +49,10 @@ internal sealed interface AppUpdateState {
     data object Checking : AppUpdateState
     data object UpToDate : AppUpdateState
     data object CheckFailed : AppUpdateState
-    data class Available(val release: PreviewUpdate, val downloadFailed: Boolean = false) : AppUpdateState
+    data class Available(val release: AppUpdate, val downloadFailed: Boolean = false) : AppUpdateState
     data class Downloading(val percent: Int) : AppUpdateState
     data class Ready(
-        val release: PreviewUpdate,
+        val release: AppUpdate,
         val apk: File,
         val installIssue: UpdateInstallIssue? = null,
     ) : AppUpdateState
@@ -61,7 +61,7 @@ internal sealed interface AppUpdateState {
 internal enum class UpdateInstallIssue { AllowSource, InstallerUnavailable }
 
 internal class AppUpdates(private val app: Context, private val scope: CoroutineScope) {
-    val availableForThisBuild = app.packageName == PREVIEW_PACKAGE
+    val availableForThisBuild = app.packageName == PUBLISHED_PACKAGE
     private val installed by lazy { app.packageManager.getPackageInfo(app.packageName, signingFlags()) }
     val currentVersion: String get() = installed.versionName.orEmpty()
 
@@ -94,7 +94,7 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
                         val source = response.body?.source()
                         if (!response.isSuccessful || source == null) throw IOException("Cannot read releases")
                         if (source.request(2 * 1024 * 1024L + 1)) throw IOException("Releases payload too large")
-                        latestPreviewUpdate(source.readUtf8(), currentVersion)
+                        latestAppUpdate(source.readUtf8(), currentVersion)
                     }
                 }
                 if (update == null) AppUpdateState.UpToDate else AppUpdateState.Available(update)
@@ -166,7 +166,7 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
         }
     }
 
-    private fun downloadApk(update: PreviewUpdate): File {
+    private fun downloadApk(update: AppUpdate): File {
         val directory = File(app.cacheDir, "app-updates").apply { mkdirs() }
         val apk = File(directory, "${update.sha256}.apk")
         if (apk.length() == update.size && apk.inputStream().use { it.sha256() } == update.sha256) {
@@ -217,7 +217,7 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
         }
     }
 
-    private fun verifyPackage(apk: File, update: PreviewUpdate) {
+    private fun verifyPackage(apk: File, update: AppUpdate) {
         val incoming = app.packageManager.getPackageArchiveInfo(apk.path, signingFlags())
             ?: throw IOException("Invalid update APK")
         val incomingSignatures = incoming.currentSignatures()
@@ -260,6 +260,7 @@ private fun PackageInfo.currentSignatures() = if (Build.VERSION.SDK_INT >= 28) {
 private data class GitHubRelease(
     @SerialName("tag_name") val tag: String,
     val draft: Boolean = false,
+    val prerelease: Boolean = false,
     val body: String? = null,
     val assets: List<GitHubAsset> = emptyList(),
 )
@@ -272,33 +273,33 @@ private data class GitHubAsset(
     val digest: String? = null,
 )
 
-private data class PreviewVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<PreviewVersion> {
-    override fun compareTo(other: PreviewVersion) = compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
+private data class ReleaseVersion(val major: Int, val minor: Int, val patch: Int) : Comparable<ReleaseVersion> {
+    override fun compareTo(other: ReleaseVersion) = compareValuesBy(this, other, { it.major }, { it.minor }, { it.patch })
 }
 
-private val versionPattern = Regex("""(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-preview""")
+private val versionPattern = Regex("""(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)""")
 private val digestPattern = Regex("sha256:[0-9a-f]{64}")
 private val releaseJson = Json { ignoreUnknownKeys = true }
 
-private fun previewVersion(value: String): PreviewVersion? {
+private fun releaseVersion(value: String): ReleaseVersion? {
     val match = versionPattern.matchEntire(value) ?: return null
     val (major, minor, patch) = match.destructured
-    return PreviewVersion(major.toIntOrNull() ?: return null, minor.toIntOrNull() ?: return null, patch.toIntOrNull() ?: return null)
+    return ReleaseVersion(major.toIntOrNull() ?: return null, minor.toIntOrNull() ?: return null, patch.toIntOrNull() ?: return null)
 }
 
-internal fun latestPreviewUpdate(json: String, installedVersion: String): PreviewUpdate? {
-    val installed = requireNotNull(previewVersion(installedVersion))
+internal fun latestAppUpdate(json: String, installedVersion: String): AppUpdate? {
+    val installed = requireNotNull(releaseVersion(installedVersion.removeSuffix("-preview")))
     return releaseJson.decodeFromString<List<GitHubRelease>>(json)
         .asSequence()
-        .filterNot { it.draft }
+        .filterNot { it.draft || it.prerelease }
         .mapNotNull { release ->
             if (!release.tag.startsWith("v")) return@mapNotNull null
-            val version = previewVersion(release.tag.removePrefix("v")) ?: return@mapNotNull null
+            val version = releaseVersion(release.tag.removePrefix("v")) ?: return@mapNotNull null
             if (version <= installed) return@mapNotNull null
             val asset = release.assets.firstOrNull { it.name == "Lexi-${release.tag}.apk" && it.state == "uploaded" && it.size > 0 }
                 ?: return@mapNotNull null
             val digest = asset.digest?.takeIf(digestPattern::matches) ?: return@mapNotNull null
-            version to PreviewUpdate(release.tag, release.body.orEmpty(), asset.name, asset.size, digest.removePrefix("sha256:"))
+            version to AppUpdate(release.tag, release.body.orEmpty(), asset.name, asset.size, digest.removePrefix("sha256:"))
         }
         .maxByOrNull { it.first }
         ?.second

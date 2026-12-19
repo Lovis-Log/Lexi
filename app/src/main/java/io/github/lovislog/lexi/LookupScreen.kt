@@ -17,7 +17,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,7 +106,7 @@ internal fun LookupSearchBar(
                     modifier = Modifier.semantics { contentDescription = searchLabel },
                 ) {
                     Canvas(Modifier.size(22.dp)) {
-                        drawLookupMark(if (canSearch) colors.primary else colors.onSurfaceVariant)
+                        drawLookupMark(if (canSearch || queryFocused) colors.primary else colors.onSurfaceVariant)
                     }
                 }
                 Box(Modifier.weight(1f)) {
@@ -130,6 +129,11 @@ internal fun LookupSearchBar(
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
                         decorationBox = { input ->
                             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text(
+                                    tr("搜索单词或句子", "Search words or sentences"),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
                                 input()
                             }
                         },
@@ -152,7 +156,13 @@ internal fun LookupSearchBar(
                                 Offset(center.x, size.height * 0.78f), stroke, StrokeCap.Round)
                         }
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        shape = RoundedCornerShape(22.dp),
+                        containerColor = LocalLexiGlass.current.sheet.copy(alpha = 1f),
+                        tonalElevation = 0.dp,
+                    ) {
                         DropdownMenuItem(
                             text = { Text(if (showContext) tr("收起上下文", "Hide context") else tr("补充上下文", "Add context")) },
                             leadingIcon = { ContextMark() },
@@ -286,12 +296,18 @@ internal fun SelectionLookupForm(
 private fun LookupContextField(
     context: String, onContext: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
 ) {
-    OutlinedTextField(
+    val fill = LocalLexiGlass.current.cardFillTop
+    TextField(
         value = context,
         onValueChange = { if (it.length <= LookupInput.MaxContextLength || it.length < context.length) onContext(it) },
         modifier = modifier.fillMaxWidth(),
         label = { Text(tr("原句或语境（选填）", "Source sentence or context")) },
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = fill, unfocusedContainerColor = fill,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+        ),
         maxLines = 4,
         enabled = enabled,
     )
@@ -1045,47 +1061,63 @@ internal fun FoldingCard(
     title: String,
     trailing: String? = null,
     initiallyExpanded: Boolean = false,
-    radius: Int = 22,
+    radius: Int = 18,
     expandedOverride: Boolean? = null,
     onExpandedChange: ((Boolean) -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    FrostedCard(Modifier.fillMaxWidth(), radius = radius) {
+        FoldingRow(title, trailing, initiallyExpanded, expandedOverride, onExpandedChange, content = content)
+    }
+}
+
+@Composable
+internal fun FoldingRow(
+    title: String,
+    trailing: String? = null,
+    initiallyExpanded: Boolean = false,
+    expandedOverride: Boolean? = null,
+    onExpandedChange: ((Boolean) -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
     var localExpanded by rememberSaveable(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     LaunchedEffect(initiallyExpanded) { if (initiallyExpanded) localExpanded = true }
     val expanded = expandedOverride ?: localExpanded
     val glass = LocalLexiGlass.current
-    val interaction = remember { MutableInteractionSource() }
-    FrostedCard(Modifier.fillMaxWidth().liquidPress(interaction, pressedScale = 0.992f), radius = radius) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth().clickable(
+    Column {
+        Row(
+            Modifier.fillMaxWidth()
+                .liquidPress(interaction, pressedScale = 0.967f)
+                .clickable(
                     interactionSource = interaction,
-                    indication = LocalIndication.current,
+                    indication = null,
                     onClickLabel = if (expanded) tr("收起", "Collapse") else tr("展开", "Expand"),
                 ) {
                     localExpanded = !expanded
                     onExpandedChange?.invoke(!expanded)
-                }.padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                trailing?.let {
-                    Text(it, Modifier.widthIn(max = 115.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Chevron(expanded)
+                }.heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading?.invoke()
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            trailing?.let {
+                Text(it, Modifier.widthIn(max = 115.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
-                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140)),
-            ) {
-                Column {
-                    HorizontalDivider(color = glass.divider)
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-                }
+            Chevron(expanded)
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+            exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140)),
+        ) {
+            Column {
+                HorizontalDivider(color = glass.divider)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
             }
         }
     }

@@ -4,17 +4,19 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 ## 下载与安装
 
-当前版本为 **v0.2.7-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库、查询历史和复习进度。
+当前版本为 **v0.2.8**，支持 Android 8.0 及以上版本。旧预览版只会检查预览更新。请从下方下载正式版 APK，直接覆盖安装，保留本机词库、查询历史和复习进度。请勿先卸载旧版。
 
-[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.7-preview/Lexi-v0.2.7-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.7-preview)
+[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.8/Lexi-v0.2.8.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.8)
 
 ### 应用内更新
 
-安装带有更新功能的预览版后，打开 **设置 → 应用更新 → 检查更新**。发现新版时，可以查看发布说明，选择下载或稍后再说。下载完成后点 **安装更新**，在 Android 安装界面确认。首次使用时，系统可能要求允许 Lexi 安装应用。
+从 v0.2.8 起，打开 **设置 → 应用更新 → 检查更新** 即可检查正式版。发现新版时，可以查看发布说明，选择下载或稍后再说。下载完成后点 **安装更新**，在 Android 安装界面确认。首次使用时，系统可能要求允许 Lexi 安装应用。
 
-发布新版预览包时，提高 Gradle 中的 `versionCode` 和 `versionName`，继续使用现有预览包的包名与签名。将已签名的 APK 以 `Lexi-vX.Y.Z-preview.apk` 为名，上传到标签为 `vX.Y.Z-preview` 的 GitHub Release，再公开发布。应用从 Releases 读取发布说明、APK 和 GitHub 提供的 SHA-256 摘要。
+发布新版时，提高 Gradle 中的 `versionCode` 和 `versionName`，继续使用已发布版本的包名与签名。运行 `./gradlew :app:assembleRelease` 后为 APK 签名，将 `Lexi-vX.Y.Z.apk` 和校验文件上传到标签为 `vX.Y.Z` 的正式 GitHub Release。应用从 Releases 读取发布说明、APK 和 GitHub 提供的 SHA-256 摘要。
 
 ## 开始使用
+
+底栏正中的放大镜用于查词。开启复习时，左右两侧可进入历史、复习、词库和设置。隐藏复习后，可以在查词页展开「最近查询」并点「显示更多」查看完整历史。
 
 1. 打开 **设置 → AI 接口**，填写兼容 Chat Completions 的 HTTPS 接口地址和 API Key。默认地址为 `https://api.deepseek.com`。可点 **获取模型** 后选择，也可手动输入模型 ID。点 **保存并测试** 验证模型能返回 JSON 后保存配置。
 2. 在 **查词** 页输入单词、短语、句子或想用英文表达的中文。输入英文时，Lexi 会从本地词表、查询历史和词库提供候选。点候选直接查词，点右侧箭头可填入搜索框继续编辑。点放大镜或键盘搜索键提交当前输入。通过 **＋ → 补充上下文** 可以填入原句、场景或沟通对象。

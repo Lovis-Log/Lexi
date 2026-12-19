@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -54,9 +53,9 @@ private data class Cloud(
 )
 
 private val Clouds = listOf(
-    Cloud(260, 7_500, Drift(145f, 80f, 1.22f), Drift(55f, 185f, 0.94f)),
-    Cloud(240, 8_500, Drift(-150f, 95f, 1.18f), Drift(-70f, -85f, 0.92f)),
-    Cloud(270, 9_500, Drift(130f, -135f, 1.20f), Drift(-40f, -55f, 0.95f)),
+    Cloud(340, 17_000, Drift(68f, 78f, 1.10f), Drift(30f, 128f, 0.98f)),
+    Cloud(320, 21_000, Drift(-60f, 74f, 1.12f), Drift(-18f, -62f, 1.04f)),
+    Cloud(360, 24_000, Drift(95f, -72f, 1.08f), Drift(12f, -28f, 1f)),
 )
 
 @Composable
@@ -101,19 +100,11 @@ internal fun AtmosphereLayer(modifier: Modifier = Modifier, pointer: () -> Offse
     )
     if (cloudOpacity <= 0.001f && meshOpacity <= 0.001f) return
 
-    val cloudColors = remember(appearance.accent, isDark) {
-        if (isDark) {
-            when (appearance.accent) {
-                Accent.BLUE -> listOf(Color(0xFF2563EB), Color(0xFF8B5CF6), Color(0xFF06B6D4))
-                Accent.VIOLET -> listOf(Color(0xFF8B5CF6), Color(0xFF6366F1), Color(0xFF0EA5E9))
-                Accent.MINT -> listOf(Color(0xFF14B8A6), Color(0xFF10B981), Color(0xFF3B82F6))
-            }
-        } else {
-            when (appearance.accent) {
-                Accent.BLUE -> listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6), Color(0xFF14B8A6))
-                Accent.VIOLET -> listOf(Color(0xFF8B5CF6), Color(0xFF6366F1), Color(0xFF38BDF8))
-                Accent.MINT -> listOf(Color(0xFF14B8A6), Color(0xFF34D399), Color(0xFF3B82F6))
-            }
+    val cloudColors = remember(appearance.accent) {
+        when (appearance.accent) {
+            Accent.BLUE -> listOf(Color(0xFF7499DB), Color(0xFF9690CD), Color(0xFF65ADB8))
+            Accent.VIOLET -> listOf(Color(0xFFA67AD1), Color(0xFF858CDE), Color(0xFF809BCD))
+            Accent.MINT -> listOf(Color(0xFF49AF9D), Color(0xFF88BCAC), Color(0xFF799FCA))
         }
     }
     if (cloudOpacity > 0.001f) {
@@ -168,17 +159,17 @@ private fun CloudLayer(
             val dy = from.y + (to.y - from.y) * t
             val scale = from.scale + (to.scale - from.scale) * t
             val origin = when (index) {
-                0 -> Offset(-35f, -25f)
-                1 -> Offset(size.width / unit - cloud.diameter + 35f, 155f)
-                else -> Offset(10f, size.height / unit - cloud.diameter - 70f)
+                0 -> Offset(-128f, -105f)
+                1 -> Offset(size.width / unit - cloud.diameter + 142f, size.height / unit * 0.22f)
+                else -> Offset(-115f, size.height / unit - cloud.diameter + 140f)
             }
             val side = (masks[index].width * unit * scale).roundToInt()
             val cx = (origin.x + dx + cloud.diameter / 2f) * unit
             val cy = (origin.y + dy + cloud.diameter / 2f) * unit
             val baseAlpha = if (isDark) {
-                when (index) { 0 -> 0.24f; 1 -> 0.19f; else -> 0.16f }
+                when (index) { 0 -> 0.16f; 1 -> 0.105f; else -> 0.085f }
             } else {
-                when (index) { 0 -> 0.22f; 1 -> 0.18f; else -> 0.15f }
+                when (index) { 0 -> 0.21f; 1 -> 0.15f; else -> 0.135f }
             }
             drawImage(
                 masks[index],

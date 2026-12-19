@@ -65,12 +65,15 @@ internal fun LookupResult.reviewFaces(expressionMode: Boolean): ReviewFaces {
                 ReviewFace(word.word, word.wordSegments, supportingText = clozeAnswer),
             )
         } else {
-            val definitions = word.definitions.map { it.zh }
+            val definitions = word.definitions.map { it.zh.trim() }.distinct()
             val collocations = word.collocations.take(2).map { it.phrase + "  " + it.meaningZh }
+            val notes = (collocations + card.backQuickTipZh).map(String::trim)
+                .filter { it.isNotEmpty() && it !in definitions && it != card.recognitionFrontExampleZh.trim() }
+                .distinct()
             ReviewFaces(
                 ReviewFace(word.word, word.wordSegments, card.recognitionFrontExampleEn, card.recognitionExampleSegments),
                 ReviewFace(definitions.joinToString(" / "), supportingText = card.recognitionFrontExampleZh,
-                    notes = collocations + card.backQuickTipZh),
+                    notes = notes),
             )
         }
     }

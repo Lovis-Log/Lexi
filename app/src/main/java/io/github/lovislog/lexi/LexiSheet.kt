@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +68,7 @@ internal fun LexiSheet(
     ) {
         val view = LocalView.current
         SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
-        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
             AnimatedVisibility(
                 visibleState = visibility,
                 enter = fadeIn(tween(220)),
@@ -83,11 +84,17 @@ internal fun LexiSheet(
             val density = LocalDensity.current
             val target = if (expanded) maxSheetHeight else peekHeight
             val settled = remember { Animatable(target.value) }
-            val springSpec = remember { spring<Float>(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow) }
+            val springSpec = remember { spring<Float>(dampingRatio = 0.73f, stiffness = 420f) }
             LaunchedEffect(target) { settled.animateTo(target.value, springSpec) }
-            fun heightDpAt(offsetPx: Float): Float =
-                (settled.value - with(density) { offsetPx.toDp().value })
-                    .coerceIn((peekHeight * 0.72f).value, maxSheetHeight.value)
+            fun heightDpAt(offsetPx: Float): Float {
+                val height = settled.value - with(density) { offsetPx.toDp().value }
+                val upper = if (expandable || expanded) maxSheetHeight.value else peekHeight.value
+                if (height > upper) {
+                    val overshoot = height - upper
+                    return upper + 18f * overshoot / (overshoot + 55f)
+                }
+                return height.coerceAtLeast((peekHeight * 0.68f).value)
+            }
 
             AnimatedVisibility(
                 visibleState = visibility,
@@ -97,7 +104,7 @@ internal fun LexiSheet(
                 exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(160)),
             ) {
                 val shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp)
-                LiquidGlassSurface(
+                LiquidGlassBackdrop(
                     modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
                         .layout { measurable, constraints ->
                             val heightPx = (heightDpAt(drag.floatValue) * density.density)
@@ -119,7 +126,14 @@ internal fun LexiSheet(
                             Modifier.fillMaxWidth().pointerInput(expandable, expanded, target) {
                                 detectVerticalDragGestures(
                                     onDragStart = { drag.floatValue = 0f },
-                                    onDragCancel = { drag.floatValue = 0f },
+                                    onDragCancel = {
+                                        val height = heightDpAt(drag.floatValue)
+                                        scope.launch {
+                                            settled.snapTo(height)
+                                            drag.floatValue = 0f
+                                            settled.animateTo(target.value, springSpec)
+                                        }
+                                    },
                                     onVerticalDrag = { change, amount ->
                                         change.consume()
                                         drag.floatValue += amount
@@ -159,7 +173,10 @@ internal fun LexiSheet(
                                     modifier = Modifier.semantics { contentDescription = toggleLabel }) { Chevron(!expanded) }
                                 IconButton(onClick = ::close,
                                     modifier = Modifier.semantics { contentDescription = closeLabel }) {
-                                    CrossMark(MaterialTheme.colorScheme.onSurfaceVariant, Modifier.size(18.dp))
+                                    Box(Modifier.size(32.dp).background(glass.insetFill, CircleShape),
+                                        contentAlignment = Alignment.Center) {
+                                        CrossMark(MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
+                                    }
                                 }
                             }
                         }

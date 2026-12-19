@@ -4,15 +4,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -51,21 +49,15 @@ internal fun RecentLookups(
         expandedOverride = expanded, onExpandedChange = onExpand) {
         if (history.isEmpty()) Text(tr("暂无查询记录", "No recent lookups"), style = MaterialTheme.typography.bodySmall)
         if (history.isNotEmpty()) {
-            Column(
-                Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                history.take(12).forEach { entry ->
-                    val glass = LocalLexiGlass.current
-                    Surface(
-                        onClick = { onOpen(entry.row.input) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = glass.insetFill,
-                        border = BorderStroke(1.dp, glass.insetBorder),
-                    ) {
-                        HistoryEntryText(entry, Modifier.padding(horizontal = 12.dp, vertical = 9.dp), titleLines = 1)
-                    }
+            Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                history.take(12).forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider(thickness = 0.5.dp, color = LocalLexiGlass.current.divider)
+                    HistoryEntryText(
+                        entry,
+                        Modifier.fillMaxWidth().clickable { onOpen(entry.row.input) }
+                            .heightIn(min = 48.dp).padding(vertical = 10.dp),
+                        titleLines = 1,
+                    )
                 }
             }
         }
@@ -82,7 +74,7 @@ internal fun HistoryPage(
     onOpen: (LookupInput) -> Unit, onDelete: (List<String>) -> Unit, onClear: () -> Unit,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
-    var selectedIds by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
+    var selectedIds by rememberSaveable(managing) { mutableStateOf<List<String>>(arrayListOf()) }
     var confirmDelete by rememberSaveable(managing) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(managing) { mutableStateOf(false) }
     val accordion = rememberDateAccordion()
@@ -96,11 +88,11 @@ internal fun HistoryPage(
     }
     val groups = remember(visible) { visible.groupBy { localDay(it.row.viewedAt) } }
     val historyScroll = rememberLazyListState()
-    Column(modifier.fillMaxHeight()) {
-        val gap = 8.dp
-        Column(Modifier.padding(horizontal = 18.dp).padding(top = 8.dp, bottom = 10.dp)) {
-            TextButton(onClick = onBack) {
-                Text(if (managing) tr("← 返回历史记录", "← Back to history") else tr("← 返回查词", "← Back to lookup"))
+    val managementScroll = rememberLazyListState()
+    Column(modifier.fillMaxHeight().imePadding()) {
+        Column(Modifier.padding(horizontal = 18.dp).padding(top = 16.dp, bottom = 12.dp)) {
+            if (!LocalAppearance.current.reviewEnabled && !managing) {
+                TextButton(onClick = onBack) { Text(tr("← 返回查词", "← Back to lookup")) }
             }
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -108,7 +100,14 @@ internal fun HistoryPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f)) { PageTitle(tr("历史记录", "Lookup history")) }
-                OutlinedButton(onClick = { onManage(!managing) }, enabled = managing || history.isNotEmpty()) {
+                FilledTonalButton(
+                    onClick = { onManage(!managing) },
+                    enabled = managing || history.isNotEmpty(),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = LocalLexiGlass.current.cardFillTop,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
                     Text(if (managing) tr("完成", "Done") else tr("管理", "Manage"))
                 }
             }
@@ -117,7 +116,7 @@ internal fun HistoryPage(
         val dockBottom = LocalDockBottomInset.current
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
-            state = historyScroll,
+            state = if (managing) managementScroll else historyScroll,
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = if (managing) 20.dp else dockBottom + 20.dp),
         ) {
             if (visible.isEmpty()) item {
@@ -134,29 +133,30 @@ internal fun HistoryPage(
                 } else {
                     Modifier.clickable { onOpen(entry.row.input) }
                 }
-                FrostedCard(Modifier.fillMaxWidth(), radius = 18) {
-                    Row(
-                        Modifier.fillMaxWidth().then(interaction).padding(horizontal = 14.dp, vertical = 9.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (managing) Checkbox(checked, onCheckedChange = null, enabled = !working)
-                        HistoryEntryText(entry, Modifier.weight(1f))
-                    }
+                Row(
+                    Modifier.fillMaxWidth().then(interaction).padding(horizontal = 16.dp, vertical = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (managing) Checkbox(checked, onCheckedChange = null, enabled = !working)
+                    HistoryEntryText(entry, Modifier.weight(1f))
                 }
             }
             if (managing) {
                 groups.forEach { (day, entries) ->
-                    dateGroup(day, entries, accordion, gap, { it.row.id }, row = row)
+                    dateGroup(day, entries, accordion, { it.row.id }, row = row)
                 }
             } else {
-                items(visible, key = { it.row.id }) { entry ->
-                    Box(Modifier.padding(bottom = gap)) { row(entry) }
+                itemsIndexed(visible, key = { _, entry -> entry.row.id }) { index, entry ->
+                    GroupedRow(index, visible.lastIndex) { row(entry) }
                 }
             }
         }
         if (managing) {
-            FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
+            FrostedCard(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 9.dp),
+                radius = 24, variant = GlassVariant.CHROME,
+            ) {
                 Row(
                     Modifier.fillMaxWidth().padding(6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -207,7 +207,7 @@ private fun HistoryEntryText(entry: HistoryEntry, modifier: Modifier, titleLines
 internal fun localDay(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
 
 internal class DateAccordion(
-    private val collapsed: MutableState<ArrayList<String>>,
+    private val collapsed: MutableState<List<String>>,
     private val scope: CoroutineScope,
 ) {
     private val progress = mutableStateMapOf<LocalDate, Animatable<Float, AnimationVector1D>>()
@@ -230,7 +230,7 @@ internal class DateAccordion(
 
 @Composable
 internal fun rememberDateAccordion(): DateAccordion {
-    val collapsed = rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val collapsed = rememberSaveable { mutableStateOf<List<String>>(arrayListOf()) }
     val scope = rememberCoroutineScope()
     return remember { DateAccordion(collapsed, scope) }
 }
@@ -239,21 +239,38 @@ internal fun <T> LazyListScope.dateGroup(
     day: LocalDate,
     entries: List<T>,
     accordion: DateAccordion,
-    gap: Dp,
     key: (T) -> String, horizontalPadding: Dp = 0.dp,
     row: @Composable (T) -> Unit,
 ) {
     item(key = "date-$day") {
-        Box(Modifier.padding(horizontal = horizontalPadding).padding(bottom = gap)) {
+        Box(Modifier.padding(horizontal = horizontalPadding)) {
             DateGroupHeading(day, entries.size, expanded = accordion.isExpanded(day)) { accordion.toggle(day) }
         }
     }
-    if (accordion.hasRows(day)) items(entries, key = key) { entry ->
+    if (accordion.hasRows(day)) itemsIndexed(entries, key = { _, entry -> key(entry) }) { index, entry ->
         Box(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).clipToBounds().layout { measurable, constraints ->
             val child = measurable.measure(constraints)
             val height = (child.height * accordion.fraction(day)).roundToInt()
             layout(child.width, height) { child.placeRelative(0, 0) }
-        }.padding(bottom = gap)) { row(entry) }
+        }) { GroupedRow(index, entries.lastIndex) { row(entry) } }
+    }
+}
+
+// Keep each entry lazy while drawing one rounded background per group.
+@Composable
+private fun GroupedRow(index: Int, lastIndex: Int, content: @Composable () -> Unit) {
+    val top = if (index == 0) 18.dp else 0.dp
+    val bottom = if (index == lastIndex) 18.dp else 0.dp
+    val glass = LocalLexiGlass.current
+    LiquidGlassBackdrop(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(top, top, bottom, bottom),
+    ) {
+        content()
+        if (index != lastIndex) HorizontalDivider(
+            Modifier.align(Alignment.BottomStart).padding(start = 16.dp),
+            thickness = 0.5.dp, color = glass.divider,
+        )
     }
 }
 
@@ -266,12 +283,9 @@ internal fun DateGroupHeading(
         role = Role.Button,
         onClick = onToggle,
     )
-    val glass = LocalLexiGlass.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { heading() }
-            .background(glass.insetFill, RoundedCornerShape(12.dp))
-            .border(1.dp, glass.insetBorder, RoundedCornerShape(12.dp))
-            .then(interaction).padding(horizontal = 13.dp, vertical = 8.dp),
+            .then(interaction).padding(horizontal = 5.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -283,8 +297,8 @@ internal fun DateGroupHeading(
 
 @Composable
 internal fun SearchField(
-    value: String, onChange: (String) -> Unit, label: String, clearable: Boolean = false,
-    modifier: Modifier = Modifier, enabled: Boolean = true,
+    value: String, onChange: (String) -> Unit, label: String,
+    modifier: Modifier = Modifier, clearable: Boolean = false, enabled: Boolean = true,
 ) {
     val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
     val glass = LocalLexiGlass.current
@@ -293,6 +307,7 @@ internal fun SearchField(
             glass.cardFillTop, RoundedCornerShape(50),
         ).semantics { contentDescription = label },
         enabled = enabled,
+        placeholder = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = {
             Canvas(Modifier.size(20.dp)) { drawLookupMark(iconColor) }
         },
@@ -308,7 +323,7 @@ internal fun SearchField(
                 }
             }
         }) else null,
-        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = glass.rimTopLeft),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = glass.insetBorder),
     )
 }
 

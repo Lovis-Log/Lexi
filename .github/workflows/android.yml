@@ -19,8 +19,8 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Run tests and build debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assemblePreview
+      - name: Test and build debug and release APKs
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:testReleaseUnitTest :app:assembleDebug :app:assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: lexi-debug
@@ -28,6 +28,6 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: lexi-preview
-          path: app/build/outputs/apk/preview/app-preview.apk
+          name: lexi-release-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error

@@ -14,18 +14,14 @@ android {
         applicationId = "io.github.lovislog.lexi"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.2.7"
+        versionCode = 10
+        versionName = "0.2.8"
     }
 
     buildTypes {
-        create("preview") {
-            initWith(getByName("debug"))
-            // The published v0.1.0 preview used this package name.
+        getByName("release") {
+            // Keep the installed application ID for upgrades from all published versions.
             applicationIdSuffix = ".refactorcheck"
-            versionNameSuffix = "-preview"
-            isDebuggable = false
-            matchingFallbacks += "debug"
         }
     }
 
