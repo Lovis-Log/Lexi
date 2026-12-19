@@ -14,6 +14,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -72,6 +73,8 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
     }
     private val status = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
     val state = status.asStateFlow()
+    private var downloadJob: Job? = null
+    private var pendingOffer: AppUpdateState.Available? = null
 
     fun check() {
         when (status.value) {
@@ -88,9 +91,10 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
                     val call = client.newCall(request)
                     call.timeout().timeout(20, TimeUnit.SECONDS)
                     call.execute().use { response ->
-                        val body = response.body
-                        if (!response.isSuccessful || body == null) throw IOException("Cannot read releases")
-                        latestPreviewUpdate(body.string(), currentVersion)
+                        val source = response.body?.source()
+                        if (!response.isSuccessful || source == null) throw IOException("Cannot read releases")
+                        if (source.request(2 * 1024 * 1024L + 1)) throw IOException("Releases payload too large")
+                        latestPreviewUpdate(source.readUtf8(), currentVersion)
                     }
                 }
                 if (update == null) AppUpdateState.UpToDate else AppUpdateState.Available(update)
@@ -111,18 +115,30 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
 
     fun download() {
         val offer = status.value as? AppUpdateState.Available ?: return
+        pendingOffer = offer.copy(downloadFailed = false)
         status.value = AppUpdateState.Downloading(0)
-        scope.launch {
+        downloadJob?.cancel()
+        downloadJob = scope.launch {
             status.value = try {
                 val apk = runInterruptible(Dispatchers.IO) { downloadApk(offer.release) }
                 AppUpdateState.Ready(offer.release, apk)
             } catch (cancelled: CancellationException) {
+                if (status.value is AppUpdateState.Downloading) {
+                    status.value = pendingOffer ?: AppUpdateState.Idle
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 Log.w("AppUpdates", "Could not download or verify the APK", failure)
                 offer.copy(downloadFailed = true)
             }
         }
+    }
+
+    fun cancelDownload() {
+        if (status.value !is AppUpdateState.Downloading) return
+        downloadJob?.cancel()
+        downloadJob = null
+        status.value = pendingOffer ?: AppUpdateState.Idle
     }
 
     fun install(context: Context) {
@@ -163,7 +179,9 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
             val request = Request.Builder()
                 .url("$RELEASES_DOWNLOAD/${update.tag}/${update.apkName}")
                 .build()
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            call.timeout().timeout(10, TimeUnit.MINUTES)
+            call.execute().use { response ->
                 val body = response.body
                 if (!response.isSuccessful || body == null) throw IOException("Cannot download update")
                 body.byteStream().use { input ->

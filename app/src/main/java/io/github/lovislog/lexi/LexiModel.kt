@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 internal sealed interface LookupState {
     data object Idle : LookupState
     data object Loading : LookupState
+    data class Streaming(val preview: StreamingPreview) : LookupState
     data object ChooseSpelling : LookupState
     data class Ready(val result: LookupResult) : LookupState
     data class Failed(val message: LocalizedText, val opensSettings: Boolean) : LookupState
@@ -57,8 +58,6 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     val spelling = mutableSpelling.asStateFlow()
     private val mutableProvider = MutableStateFlow<ProviderInfo?>(null)
     val provider = mutableProvider.asStateFlow()
-    private val mutableProviderSecret = MutableStateFlow("")
-    val providerSecret = mutableProviderSecret.asStateFlow()
     private val mutableProviderKeyDraft = MutableStateFlow<String?>(null)
     val providerKeyDraft = mutableProviderKeyDraft.asStateFlow()
 
@@ -94,7 +93,6 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
 
     fun loadProvider() = action {
         mutableProvider.value = settings.info()
-        mutableProviderSecret.value = settings.config()?.apiKey.orEmpty()
     }
 
     fun editProviderKey(value: String) {
@@ -107,7 +105,10 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun search(text: String, context: String) = performLookup {
-        LookupState.Ready(repository.lookup(LookupInput(text, context)))
+        val input = LookupInput(text, context)
+        LookupState.Ready(repository.lookupStreaming(input) { preview ->
+            mutableLookup.value = LookupState.Streaming(preview)
+        })
     }
 
     fun searchFromHome(input: LookupInput) = performLookup {
@@ -123,7 +124,10 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         if (hint != null && !hint.automatic) {
             LookupState.ChooseSpelling
         } else {
-            LookupState.Ready(repository.lookup(hint?.corrected ?: input))
+            val target = hint?.corrected ?: input
+            LookupState.Ready(repository.lookupStreaming(target) { preview ->
+                mutableLookup.value = LookupState.Streaming(preview)
+            })
         }
     }
 
@@ -149,7 +153,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     fun restoreLookup(state: LookupState, spelling: SearchSpelling? = null) {
         lookupJob?.cancel()
         mutableSpelling.value = spelling
-        mutableLookup.value = state.takeUnless { it is LookupState.Loading } ?: LookupState.Idle
+        mutableLookup.value = state.takeUnless { it is LookupState.Loading || it is LookupState.Streaming } ?: LookupState.Idle
     }
 
     fun save(result: LookupResult) = action {
@@ -245,7 +249,6 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
             if (candidate.model.isBlank()) throw LookupFailure("请先选择模型。", "Choose a model first.")
             application.lookupService.verifyProvider(candidate)
             mutableProvider.value = settings.save(candidate)
-            mutableProviderSecret.value = candidate.apiKey
             mutableProviderKeyDraft.value = null
             reportProvider(LocalizedText("模型连接成功，配置已保存。", "The model responded successfully. Settings saved."))
         }

@@ -74,6 +74,7 @@ internal interface LexiDao {
         LEFT JOIN lookup_cache AS cache ON cache.id = history.id
         LEFT JOIN flashcards AS cards ON cards.id = history.id
         ORDER BY history.viewedAt DESC, history.id
+        LIMIT 500
     """)
     fun observeHistory(): Flow<List<HistoryLookupRow>>
 

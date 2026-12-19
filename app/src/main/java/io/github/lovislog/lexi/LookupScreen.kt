@@ -2,11 +2,24 @@ package io.github.lovislog.lexi
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -84,7 +97,7 @@ internal fun LookupSearchBar(
     }
 
     Column(modifier) {
-        FrostedCard(Modifier.fillMaxWidth(), radius = 28) {
+        FrostedCard(Modifier.fillMaxWidth(), radius = 28, variant = GlassVariant.CHROME) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -231,7 +244,7 @@ internal fun SelectionLookupForm(
         if (context.isNotBlank()) showContext = true
     }
 
-    FrostedCard(Modifier.fillMaxWidth(), radius = 26) {
+    FrostedCard(Modifier.fillMaxWidth(), radius = 26, variant = GlassVariant.CHROME) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 val tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -304,12 +317,8 @@ internal fun LookupResultContent(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        LookupState.Loading -> FrostedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(tr("正在生成语境解析…", "Generating a contextual explanation…"))
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-            }
-        }
+        LookupState.Loading -> LiquidShimmerLoadingCard()
+        is LookupState.Streaming -> StreamingLookupCard(state.preview)
         is LookupState.Failed -> FrostedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text(state.message.display(), color = MaterialTheme.colorScheme.error)
@@ -350,11 +359,12 @@ internal fun LookupExplanation(
     val englishSentence = answer.englishSentence
     val chineseTerm = result.langGroup == LibraryLanguage.ZH && result.subType != LibrarySubType.ZH_SENTENCE
     val colors = MaterialTheme.colorScheme
-    FrostedCard(Modifier.fillMaxWidth(), radius = 22) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val glass = LocalLexiGlass.current
+    FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             answer.contextAdaptationNote?.let { note ->
                 ResultCaption(tr("语境适配", "Context adaptation"), note,
-                    Modifier.fillMaxWidth().background(colors.primaryContainer, RoundedCornerShape(12.dp)).padding(10.dp))
+                    Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(14.dp)).padding(11.dp))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val labels = translation?.sceneTags ?: word?.posTags?.takeUnless { answer.kind == ContentKind.SENTENCE }
@@ -364,8 +374,8 @@ internal fun LookupExplanation(
                 val frequency = word?.frequencyLevel ?: answer.frequency.ifBlank { answer.tag }
                 if (frequency.isNotBlank()) {
                     val frequent = frequency.lowercase() in setOf("common", "very common", "high frequency", "常用", "高频")
-                    if (frequent) ResultPill(frequency, Color(0xFFECFDF5), Color(0xFF047857))
-                    else ResultPill(frequency, Color(0xFFFFFBEB), Color(0xFFB45309))
+                    if (frequent) ResultPill(frequency, glass.positiveBg, glass.positiveInk)
+                    else ResultPill(frequency, glass.warningBg, glass.warningInk)
                 }
                 val cefr = word?.cefrLevel ?: answer.cefr
                 if (cefr.isNotBlank()) ResultPill(cefr)
@@ -440,23 +450,27 @@ internal fun LookupExplanation(
             }
             val grammar = word?.grammarSkeleton?.joinToString("\n") ?: answer.grammar
             if (grammar.isNotBlank()) {
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF8FAFC)).height(IntrinsicSize.Min),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.fillMaxHeight().width(3.dp).background(colors.primary))
-                    ResultCaption(tr("语法骨架", "Grammar patterns"), grammar, Modifier.padding(8.dp))
-                }
+                ResultCaption(
+                    tr("语法骨架", "Grammar patterns"),
+                    grammar,
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.insetFill)
+                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
             }
             val imagery = word?.let { "${it.coreImage.zh}\n${it.coreImage.en}" } ?: answer.imagery
             if (imagery.isNotBlank()) {
                 ResultCaption(
                     tr("核心意象", "Core image"), imagery,
-                    Modifier.fillMaxWidth().background(
-                        Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.55f), Color(0xFFF8FAFC))),
-                        RoundedCornerShape(14.dp),
-                    ).padding(horizontal = 12.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.56f), glass.insetFill)),
+                        )
+                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
             val contextualCandidates = chineseTerm && answer.analysisVersion >= LookupSchemaVersion &&
@@ -470,7 +484,7 @@ internal fun LookupExplanation(
                     Text(answer.meaningZh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 } else {
                     answer.senses.forEachIndexed { index, sense ->
-                        if (index != 0) HorizontalDivider(color = colors.surfaceVariant)
+                        if (index != 0) HorizontalDivider(color = glass.divider)
                         Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}.", style = MaterialTheme.typography.labelMedium,
@@ -491,8 +505,12 @@ internal fun LookupExplanation(
                 Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ResultSectionLabel(tr("场景例句", "Example scenes"))
                     answer.examples.forEach { example ->
-                        Surface(color = colors.surfaceVariant.copy(alpha = 0.4f), shape = RoundedCornerShape(14.dp)) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Surface(
+                            color = glass.insetFill,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, glass.insetBorder),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 if (example.scene.isNotBlank()) ResultSectionLabel(example.scene)
                                 ResultExample(example.en, example.zh, example.clickableSegments, onLookup)
                             }
@@ -502,10 +520,14 @@ internal fun LookupExplanation(
             }
             if (answer.sceneCompanions.isNotEmpty()) {
                 ResultSectionLabel(tr("同境表达", "Related expressions"))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     answer.sceneCompanions.forEach { companion ->
-                        Surface(color = colors.surfaceVariant, shape = CircleShape) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        Surface(
+                            color = glass.insetFill,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, glass.insetBorder),
+                        ) {
+                            Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 LinkedExpression(companion.en, onLookup, MaterialTheme.typography.labelLarge)
                                 Text(companion.zh, style = MaterialTheme.typography.labelLarge)
@@ -563,7 +585,142 @@ internal fun LookupExplanation(
     FoldingCard(tr("中式英语避坑提示", "Pitfalls for Mandarin speakers"),
         trailing = tr("常见误区", "Common mistakes"), radius = 24) {
         Text(answer.pitfalls.ifBlank { noNotes }, style = MaterialTheme.typography.bodyMedium,
-            color = if (answer.pitfalls.isBlank()) colors.onSurfaceVariant else Color(0xFF93470C))
+            color = if (answer.pitfalls.isBlank()) colors.onSurfaceVariant else glass.warningInk)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StreamingLookupCard(preview: StreamingPreview) = LookupReading {
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
+    FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ResultPill(
+                    label = when {
+                        preview.thinking -> tr("模型思考中…", "Model thinking…")
+                        preview.hasContent -> tr("正在实时生成深度解析…", "Streaming full analysis…")
+                        else -> tr("正在生成语境解析…", "Generating explanation…")
+                    },
+                    background = colors.primaryContainer,
+                    ink = colors.onPrimaryContainer,
+                )
+            }
+            if (preview.contextNote.isNotBlank()) {
+                ResultCaption(
+                    tr("语境适配", "Context adaptation"),
+                    preview.contextNote,
+                    Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                )
+            }
+            if (preview.posTags.isNotEmpty() || preview.frequency.isNotBlank() || preview.cefr.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    preview.posTags.forEach { ResultPill(it, colors.primaryContainer, colors.onPrimaryContainer) }
+                    if (preview.frequency.isNotBlank()) {
+                        val frequent = preview.frequency.lowercase() in setOf("common", "very common", "high frequency", "常用", "高频")
+                        ResultPill(
+                            preview.frequency,
+                            if (frequent) glass.positiveBg else glass.warningBg,
+                            if (frequent) glass.positiveInk else glass.warningInk,
+                        )
+                    }
+                    if (preview.cefr.isNotBlank()) ResultPill(preview.cefr)
+                }
+            }
+            val title = preview.headword.ifBlank { preview.query }
+            if (title.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (preview.syllables.isNotBlank()) {
+                        Text(preview.syllables, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                    }
+                    if (preview.lemma.isNotBlank()) {
+                        ResultCaption(tr("原型", "Base form"), preview.lemma)
+                    }
+                }
+            }
+            if (preview.ipaUs.isNotBlank() || preview.ipaUk.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (preview.ipaUs.isNotBlank()) PhoneticLabel(tr("美式 US", "US"), preview.ipaUs)
+                    if (preview.ipaUk.isNotBlank()) PhoneticLabel(tr("英式 UK", "UK"), preview.ipaUk)
+                }
+            }
+            if (preview.translationEn.isNotBlank()) {
+                MeaningSummary(tr("首选译文", "Recommended translation")) {
+                    SummaryMeaning(preview.translationEn)
+                    if (preview.translationTone.isNotBlank()) ResultPill(preview.translationTone)
+                    if (preview.translationNoteZh.isNotBlank()) {
+                        Text(preview.translationNoteZh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                }
+            }
+            if (preview.naturalTranslationZh.isNotBlank()) {
+                MeaningSummary(tr("自然译文", "Natural translation")) {
+                    SummaryMeaning(preview.naturalTranslationZh)
+                }
+            }
+            if (preview.equivalents.isNotEmpty()) {
+                MeaningSummary(tr("英文候选", "English candidates")) {
+                    preview.equivalents.forEach { SummaryMeaning(it) }
+                }
+            }
+            if (preview.definitions.isNotEmpty()) {
+                MeaningSummary(tr("常用释义", "Common meanings")) {
+                    preview.definitions.take(3).forEach { sense ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+                            if (sense.pos.isNotBlank()) ResultPill(sense.pos, glass.cardFillTop, colors.onSurfaceVariant)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                SummaryMeaning(sense.zh)
+                                if (sense.en.isNotBlank()) {
+                                    Text(sense.en, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (preview.coreImageZh.isNotBlank()) {
+                ResultCaption(tr("核心意象", "Core image"), preview.coreImageZh)
+            }
+            LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+        }
+    }
+}
+
+@Composable
+private fun LiquidShimmerLoadingCard() {
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
+    val transition = rememberInfiniteTransition(label = "Liquid shimmer")
+    val shimmer by transition.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        label = "Shimmer sweep",
+    )
+    val barBrush = Brush.linearGradient(
+        colors = listOf(
+            glass.insetFill,
+            colors.primary.copy(alpha = if (glass.isDark) 0.32f else 0.20f),
+            glass.insetFill,
+        ),
+        start = Offset(shimmer * 600f - 220f, 0f),
+        end = Offset(shimmer * 600f + 220f, 120f),
+    )
+    FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ResultPill(tr("正在连接 AI 接口…", "Connecting to AI…"), colors.primaryContainer, colors.onPrimaryContainer)
+            Box(Modifier.fillMaxWidth(0.52f).height(24.dp).clip(RoundedCornerShape(10.dp)).background(barBrush))
+            Box(Modifier.fillMaxWidth(0.36f).height(16.dp).clip(CircleShape).background(barBrush))
+            Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(14.dp)).background(barBrush))
+            Box(Modifier.fillMaxWidth(0.78f).height(16.dp).clip(RoundedCornerShape(8.dp)).background(barBrush))
+        }
     }
 }
 
@@ -651,18 +808,25 @@ private fun WordSections(word: WordAnalysis, onLookup: (LookupInput) -> Unit) {
             }
         }
     }
+    val glass = LocalLexiGlass.current
     if (word.chinglishWarnings.isNotEmpty()) FoldingCard(tr("中式英语避坑", "Pitfalls for Mandarin speakers"), radius = 24) {
         word.chinglishWarnings.forEach { entry ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("❌")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(22.dp).background(glass.dangerBg, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { CrossMark(glass.dangerInk, Modifier.size(12.dp)) }
                 LinkedExpression(entry.mistake, onLookup,
                     MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("✅")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(22.dp).background(glass.positiveBg, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { CheckMark(glass.positiveInk, Modifier.size(13.dp)) }
                 LinkedAlternatives(entry.correction, onLookup, MaterialTheme.typography.bodyMedium)
             }
-            Text(entry.reasonZh, style = MaterialTheme.typography.bodyMedium)
+            Text(entry.reasonZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -771,11 +935,11 @@ private fun LinkedAlternatives(
 @Composable
 private fun ResultPill(
     label: String,
-    background: Color = Color(0xFFF1F5F9),
-    ink: Color = Color(0xFF475569),
+    background: Color = LocalLexiGlass.current.pillBg,
+    ink: Color = LocalLexiGlass.current.pillInk,
 ) {
     Text(label, Modifier.background(background, RoundedCornerShape(50))
-        .padding(horizontal = 8.dp, vertical = 2.dp),
+        .padding(horizontal = 9.dp, vertical = 3.dp),
         style = MaterialTheme.typography.labelMedium, color = ink, fontWeight = FontWeight.SemiBold)
 }
 
@@ -796,8 +960,13 @@ internal fun ResultPhonetics(answer: Explanation) {
 @Composable
 private fun PhoneticLabel(accent: String, ipa: String) {
     val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
     val style = MaterialTheme.typography.labelMedium
-    Surface(shape = RoundedCornerShape(12.dp), color = colors.surfaceVariant.copy(alpha = 0.55f)) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = glass.insetFill,
+        border = BorderStroke(1.dp, glass.insetBorder),
+    ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(accent, style = style, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
@@ -884,13 +1053,19 @@ internal fun FoldingCard(
     var localExpanded by rememberSaveable(initiallyExpanded) { mutableStateOf(initiallyExpanded) }
     LaunchedEffect(initiallyExpanded) { if (initiallyExpanded) localExpanded = true }
     val expanded = expandedOverride ?: localExpanded
-    FrostedCard(Modifier.fillMaxWidth(), radius = radius) {
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
+    FrostedCard(Modifier.fillMaxWidth().liquidPress(interaction, pressedScale = 0.992f), radius = radius) {
         Column {
             Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = if (expanded) tr("收起", "Collapse") else tr("展开", "Expand")) {
+                Modifier.fillMaxWidth().clickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
+                    onClickLabel = if (expanded) tr("收起", "Collapse") else tr("展开", "Expand"),
+                ) {
                     localExpanded = !expanded
                     onExpandedChange?.invoke(!expanded)
-                }.padding(horizontal = 16.dp, vertical = 13.dp),
+                }.padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -901,9 +1076,13 @@ internal fun FoldingCard(
                 }
                 Chevron(expanded)
             }
-            AnimatedVisibility(expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(180)),
+                exit = shrinkVertically(spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMedium)) + fadeOut(tween(140)),
+            ) {
                 Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(color = glass.divider)
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
                 }

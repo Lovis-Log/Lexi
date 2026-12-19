@@ -399,6 +399,49 @@ class ProviderApiTest {
         assertEquals(1, server.requests.size)
     }
 
+    @Test
+    fun nullableLemmaAndExtraKeysDoNotTriggerSilentRetry() = runBlocking {
+        val nullLemma = Apple.replace("\"lemma\":\"apple\"", "\"lemma\":null")
+            .replace("\"cefr_level\":\"A1\"", "\"cefr_level\":\"A1\",\"extra_note\":\"ignored\"")
+        val server = ProviderFixture(200 to reply(nullLemma))
+        val explanation = server.service.explain(LookupInput("apple"), Config)
+        assertEquals(1, server.requests.size)
+        assertEquals("apple", explanation.wordAnalysis?.lemma)
+    }
+
+    @Test
+    fun streamingEmitsThinkingAndProgressivePreviewBeforeFinalResult() = runBlocking {
+        val part1 = Apple.substring(0, Apple.indexOf("\"collocations\""))
+        val part2 = Apple.substring(Apple.indexOf("\"collocations\""))
+        val sse = buildString {
+            append("data: ").append(streamDelta(reasoning = "analyzing")).append("\n\n")
+            append("data: ").append(streamDelta(content = part1)).append("\n\n")
+            append("data: ").append(streamDelta(content = part2, finishReason = "stop")).append("\n\n")
+            append("data: [DONE]\n\n")
+        }
+        val previews = mutableListOf<StreamingPreview>()
+        val server = ProviderFixture(Triple(200, "text/event-stream", sse))
+        val explanation = server.service.explainStreaming(LookupInput("apple"), Config) { previews += it }
+        assertEquals(1, server.requests.size)
+        assertTrue(server.requests.single().body.contains("\"stream\":true"))
+        assertTrue(previews.any { it.thinking })
+        assertTrue(previews.any { it.headword == "apple" && it.definitions.any { s -> s.zh == "苹果" } })
+        assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
+    fun streamingFallsBackWhenProviderRejectsStreamParameter() = runBlocking {
+        val server = ProviderFixture(
+            Triple(400, "application/json", """{"error":{"param":"stream","message":"stream is not supported"}}"""),
+            Triple(200, "application/json", reply(Apple)),
+        )
+        val explanation = server.service.explainStreaming(LookupInput("apple"), Config) {}
+        assertEquals(2, server.requests.size)
+        assertTrue(server.requests[0].body.contains("\"stream\":true"))
+        assertFalse(server.requests[1].body.contains("\"stream\""))
+        assertEquals("apple", explanation.answerEn)
+    }
+
     private suspend fun accepted(text: String, answer: String): LookupResult {
         val server = ProviderFixture(200 to reply(answer))
         val input = LookupInput(text)
@@ -410,8 +453,16 @@ class ProviderApiTest {
 
     private fun payload(json: String): JsonObject = lexiJson.parseToJsonElement(json).jsonObject
 
-    private class ProviderFixture(vararg responses: Pair<Int, String>) : Interceptor {
-        private val pending = ArrayDeque(responses.toList())
+    private class ProviderFixture(
+        responses: List<Triple<Int, String, String>>,
+    ) : Interceptor {
+        constructor(vararg responses: Pair<Int, String>) : this(
+            responses.map { (status, body) -> Triple(status, "application/json", body) },
+        )
+
+        constructor(vararg responses: Triple<Int, String, String>) : this(responses.toList())
+
+        private val pending = ArrayDeque(responses)
         val requests = mutableListOf<SentRequest>()
         val service = LookupService(OkHttpClient.Builder().addInterceptor(this).build())
 
@@ -419,10 +470,11 @@ class ProviderApiTest {
             val request = chain.request()
             val body = Buffer().also { request.body?.writeTo(it) }.readUtf8()
             requests += SentRequest(request.method, request.url.toString(), request.header("Authorization"), body)
-            val (status, json) = pending.removeFirst()
+            val (status, contentType, payload) = pending.removeFirst()
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(status).message("Fixture")
-                .body(json.toResponseBody("application/json".toMediaType()))
+                .header("Content-Type", contentType)
+                .body(payload.toResponseBody(contentType.toMediaType()))
                 .build()
         }
     }
@@ -573,6 +625,16 @@ class ProviderApiTest {
             put("choices", JsonArray(listOf(buildJsonObject {
                 put("finish_reason", "stop")
                 put("message", buildJsonObject { put("content", content) })
+            })))
+        }.toString()
+
+        fun streamDelta(content: String? = null, reasoning: String? = null, finishReason: String? = null) = buildJsonObject {
+            put("choices", JsonArray(listOf(buildJsonObject {
+                finishReason?.let { put("finish_reason", it) }
+                put("delta", buildJsonObject {
+                    content?.let { put("content", it) }
+                    reasoning?.let { put("reasoning_content", it) }
+                })
             })))
         }.toString()
     }

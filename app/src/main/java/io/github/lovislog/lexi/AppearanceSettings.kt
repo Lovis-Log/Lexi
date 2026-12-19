@@ -6,12 +6,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal enum class ThemeMode { SYSTEM, LIGHT, DARK }
 internal enum class Atmosphere { CLOUDS, GRID, STATIC }
 internal enum class Accent { BLUE, VIOLET, MINT }
 internal enum class ReadingSize(val scale: Float) { SMALL(1f), MEDIUM(1.16f), LARGE(1.32f) }
 
 internal data class Appearance(
     val english: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val atmosphere: Atmosphere = Atmosphere.CLOUDS,
     val accent: Accent = Accent.BLUE,
     val dailyLimit: Int = 20,
@@ -24,6 +26,8 @@ internal class AppearanceSettings(context: Context) {
     private val mutable = MutableStateFlow(
         Appearance(
             english = preferences.getBoolean("english", false),
+            themeMode = ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme_mode", null) }
+                ?: ThemeMode.SYSTEM,
             atmosphere = Atmosphere.entries.firstOrNull { it.name == preferences.getString("atmosphere", null) }
                 ?: Atmosphere.CLOUDS,
             accent = Accent.entries.firstOrNull { it.name == preferences.getString("accent", null) } ?: Accent.BLUE,
@@ -40,6 +44,7 @@ internal class AppearanceSettings(context: Context) {
         mutable.value = next
         preferences.edit()
             .putBoolean("english", next.english)
+            .putString("theme_mode", next.themeMode.name)
             .putString("atmosphere", next.atmosphere.name)
             .putString("accent", next.accent.name)
             .putInt("daily_limit", next.dailyLimit)

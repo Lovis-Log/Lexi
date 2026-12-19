@@ -29,11 +29,12 @@ internal fun SearchSuggestionPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
     val prefix = query.trim()
-    FrostedCard(modifier.fillMaxWidth(), radius = 20) {
+    FrostedCard(modifier.fillMaxWidth(), radius = 22, variant = GlassVariant.CHROME) {
         Column(Modifier.heightIn(max = 294.dp).verticalScroll(rememberScrollState())) {
             suggestions.forEachIndexed { index, candidate ->
-                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = colors.surfaceVariant)
+                if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = glass.divider)
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
@@ -85,13 +86,8 @@ internal fun SearchSuggestionPanel(
 @Composable
 internal fun SearchSpellingNotice(hint: SearchSpelling, loading: Boolean, onLookup: (LookupInput) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-    ) {
-        Column(Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp)) {
+    FrostedCard(Modifier.fillMaxWidth(), radius = 20, variant = GlassVariant.CHROME) {
+        Column(Modifier.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 6.dp)) {
             val corrected = hint.corrected
             val title = if (corrected == null) tr("你是想查？", "Did you mean?")
             else if (loading) tr("正在查「${corrected.text}」", "Looking up “${corrected.text}”")

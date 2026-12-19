@@ -64,8 +64,13 @@ data class WordAnalysis(
     internal fun isValid() = invalidField() == null
 
     internal fun invalidField(): String? = when {
-        word.isBlank() -> "word"
-        definitions.isEmpty() || definitions.any { it.zh.isBlank() || it.en.isBlank() } -> "definitions"
+        word.isBlank() || word.length > 1600 -> "word"
+        definitions.isEmpty() || definitions.size > 16 || definitions.any {
+            it.zh.isBlank() || it.en.isBlank() || it.zh.length > 1000 || it.en.length > 1000
+        } -> "definitions"
+        collocations.size > 20 || contextExamples.size > 20 || synonyms.size > 20 ||
+            sceneCompanions.size > 20 || chinglishWarnings.size > 20 || englishEquivalents.size > 12 ||
+            etymologyNetwork.relatedWords.size > 20 -> "collections"
         else -> null
     }
 
@@ -156,7 +161,10 @@ data class TranslationAnalysis(
     @SerialName("usage_note_en") val usageNoteEn: String = "",
     @SerialName("context_examples") val contextExamples: List<Example> = emptyList(),
 ) {
-    internal fun isValid() = sourceZh.isNotBlank() && primaryTranslation.en.isNotBlank()
+    internal fun isValid() = sourceZh.isNotBlank() && sourceZh.length <= 1600 &&
+        primaryTranslation.en.isNotBlank() && primaryTranslation.en.length <= 1600 &&
+        alternativeTranslations.size <= 16 && sentenceSkeletons.size <= 16 &&
+        keyChunks.size <= 20 && contextExamples.size <= 20 && sceneCompanions.size <= 20
 
     internal fun toExplanation() = Explanation(
         intent = LookupIntent.EXPRESS,
@@ -232,7 +240,10 @@ data class EnglishSentenceAnalysis(
     @SerialName("context_examples") val contextExamples: List<Example> = emptyList(),
     val typos: List<SentenceTypo> = emptyList(),
 ) {
-    internal fun isValid() = sourceEn.isNotBlank() && naturalTranslationZh.isNotBlank()
+    internal fun isValid() = sourceEn.isNotBlank() && sourceEn.length <= 1600 &&
+        naturalTranslationZh.isNotBlank() && naturalTranslationZh.length <= 1600 &&
+        sentenceSkeletons.size <= 16 && keyChunks.size <= 20 &&
+        contextExamples.size <= 20 && sceneCompanions.size <= 20 && typos.size <= 16
 
     internal fun toExplanation() = Explanation(
         LookupIntent.UNDERSTAND, ContentKind.SENTENCE, sourceEn, naturalTranslationZh, grammarBreakdownZh,
@@ -356,11 +367,10 @@ private fun LookupInput.decodeWord(
     raw.invalidField()?.let { throw AnalysisFormatFailure(it) }
     val chinese = type == "zh_term"
     if (raw.definitions.any { !it.en.isEnglishExpression() }) throw AnalysisFormatFailure("definitions.en")
-    val lemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
+    val explicitLemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
     if (!chinese) {
         val missingExample = raw.definitions.indexOfFirst { it.example?.usableExample() == null }
         if (missingExample >= 0) throw AnalysisFormatFailure("definitions[$missingExample].example")
-        if (lemma == null) throw AnalysisFormatFailure("lemma")
     }
     val candidates = raw.englishEquivalents.filter { it.en.isEnglishExpression() }
         .distinctBy { it.en.lowercase() }.take(3).map { it.copy(example = it.example?.usableExample()) }
@@ -369,6 +379,7 @@ private fun LookupInput.decodeWord(
     } else emptyList()
     val head = equivalents.firstOrNull()?.en ?: word
     if (!head.isEnglishExpression()) throw AnalysisFormatFailure(if (chinese) "english_equivalents" else "word")
+    val lemma = explicitLemma ?: head.takeIf { !chinese && it.length <= 160 }
     val examples = raw.contextExamples.mapNotNull(Example::usableExample)
     val firstExample = examples.firstOrNull()
     val card = raw.reviewCardSummary
@@ -522,7 +533,7 @@ private fun JsonElement.schemaIssue(schema: JsonElement, path: String): String? 
                     else -> value.schemaIssue(shape, field)
                 }
             }
-            issue ?: label.takeIf { keys.any { it !in schema } }
+            issue
         }
         is JsonArray -> {
             if (this !is JsonArray) return label
@@ -565,8 +576,133 @@ internal fun decodeVisionAnalysis(json: String, context: String): LookupResult {
     }
     val extracted = LookupInput(vision.extractedText, context).normalized()
     if (!extracted.isValid()) throw invalidAnalysis()
-    val explanation = LookupInput(vision.extractedText, extracted.context).decodeAnalysis(vision.payload, format)
+    val explanation = extracted.decodeAnalysis(vision.payload, format)
     return LookupResult(extracted, explanation)
+}
+
+internal data class StreamingPreview(
+    val query: String,
+    val thinking: Boolean = false,
+    val headword: String = "",
+    val lemma: String = "",
+    val syllables: String = "",
+    val ipaUs: String = "",
+    val ipaUk: String = "",
+    val posTags: List<String> = emptyList(),
+    val frequency: String = "",
+    val cefr: String = "",
+    val contextNote: String = "",
+    val translationEn: String = "",
+    val translationTone: String = "",
+    val translationNoteZh: String = "",
+    val naturalTranslationZh: String = "",
+    val coreImageZh: String = "",
+    val definitions: List<Sense> = emptyList(),
+    val equivalents: List<String> = emptyList(),
+    val charsReceived: Int = 0,
+) {
+    val hasContent: Boolean
+        get() = headword.isNotBlank() || translationEn.isNotBlank() ||
+            naturalTranslationZh.isNotBlank() || definitions.isNotEmpty() || equivalents.isNotEmpty()
+}
+
+private val StreamStringField = { key: String ->
+    Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
+}
+private val StreamWordRegex = StreamStringField("word")
+private val StreamSourceZhRegex = StreamStringField("source_zh")
+private val StreamSourceEnRegex = StreamStringField("source_en")
+private val StreamLemmaRegex = StreamStringField("lemma")
+private val StreamSyllablesRegex = StreamStringField("syllables")
+private val StreamUsRegex = StreamStringField("us")
+private val StreamUkRegex = StreamStringField("uk")
+private val StreamFrequencyRegex = StreamStringField("frequency_level")
+private val StreamCefrRegex = StreamStringField("cefr_level")
+private val StreamContextNoteRegex = StreamStringField("context_adaptation_note")
+private val StreamNaturalZhRegex = StreamStringField("natural_translation_zh")
+private val StreamToneRegex = StreamStringField("tone")
+private val StreamExplanationZhRegex = StreamStringField("explanation_zh")
+private val StreamPosTagsRegex = Regex(""""pos_tags"\s*:\s*\[([^\]]*)]""")
+private val StreamPrimaryEnRegex = Regex(""""primary_translation"\s*:\s*\{[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"""")
+private val StreamCoreImageZhRegex = Regex(""""core_image"\s*:\s*\{[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
+private val StreamDefinitionBlockRegex = Regex(""""definitions"\s*:\s*\[([\s\S]*)""")
+private val StreamEquivalentsBlockRegex = Regex(""""english_equivalents"\s*:\s*\[([\s\S]*)""")
+private val StreamSenseObjRegex = Regex("""\{[^{}]*"pos"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
+private val StreamSenseAltObjRegex = Regex("""\{[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
+private val StreamEnFieldRegex = StreamStringField("en")
+private val StreamQuotedItemRegex = Regex(""""((?:\\.|[^"\\])+)"""")
+
+private fun unescapeJsonString(raw: String): String =
+    try {
+        lexiJson.decodeFromString<String>("\"$raw\"")
+    } catch (_: Exception) {
+        raw.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+    }
+
+internal fun extractStreamingPreview(
+    raw: String,
+    query: String,
+    thinking: Boolean,
+): StreamingPreview {
+    if (raw.isBlank()) return StreamingPreview(query = query, thinking = thinking)
+    fun first(regex: Regex): String =
+        regex.find(raw)?.groupValues?.getOrNull(1)?.let(::unescapeJsonString)?.trim().orEmpty()
+
+    val sourceZh = first(StreamSourceZhRegex)
+    val sourceEn = first(StreamSourceEnRegex)
+    val word = first(StreamWordRegex)
+    val headword = when {
+        sourceZh.isNotBlank() && word.isNotBlank() -> sourceZh
+        sourceEn.isNotBlank() -> sourceEn
+        word.isNotBlank() -> word
+        sourceZh.isNotBlank() -> sourceZh
+        else -> ""
+    }
+    val posTags = StreamPosTagsRegex.find(raw)?.groupValues?.getOrNull(1)?.let { inside ->
+        StreamQuotedItemRegex.findAll(inside).map { unescapeJsonString(it.groupValues[1]).trim() }
+            .filter(String::isNotBlank).take(4).toList()
+    }.orEmpty()
+    val definitions = StreamDefinitionBlockRegex.find(raw)?.groupValues?.getOrNull(1)?.let { tail ->
+        val cut = tail.indexOf("],").let { if (it >= 0) tail.substring(0, it) else tail }
+        val primary = StreamSenseObjRegex.findAll(cut).map { m ->
+            Sense(
+                pos = unescapeJsonString(m.groupValues[1]).trim(),
+                en = unescapeJsonString(m.groupValues[2]).trim(),
+                zh = unescapeJsonString(m.groupValues[3]).trim(),
+            )
+        }.filter { it.zh.isNotBlank() }.take(5).toList()
+        if (primary.isNotEmpty()) primary
+        else StreamSenseAltObjRegex.findAll(cut).map { m ->
+            Sense("", unescapeJsonString(m.groupValues[1]).trim(), unescapeJsonString(m.groupValues[2]).trim())
+        }.filter { it.zh.isNotBlank() }.take(5).toList()
+    }.orEmpty()
+    val equivalents = StreamEquivalentsBlockRegex.find(raw)?.groupValues?.getOrNull(1)?.let { tail ->
+        val cut = tail.indexOf("],").let { if (it >= 0) tail.substring(0, it) else tail }
+        StreamEnFieldRegex.findAll(cut).map { unescapeJsonString(it.groupValues[1]).trim() }
+            .filter { it.isNotBlank() && !it.containsHan() }.distinct().take(3).toList()
+    }.orEmpty()
+
+    return StreamingPreview(
+        query = query,
+        thinking = thinking && raw.isBlank(),
+        headword = headword,
+        lemma = first(StreamLemmaRegex).takeUnless { it == headword }.orEmpty(),
+        syllables = first(StreamSyllablesRegex),
+        ipaUs = formatIpa(first(StreamUsRegex)),
+        ipaUk = formatIpa(first(StreamUkRegex)),
+        posTags = posTags,
+        frequency = first(StreamFrequencyRegex),
+        cefr = first(StreamCefrRegex),
+        contextNote = first(StreamContextNoteRegex),
+        translationEn = first(StreamPrimaryEnRegex),
+        translationTone = first(StreamToneRegex),
+        translationNoteZh = first(StreamExplanationZhRegex),
+        naturalTranslationZh = first(StreamNaturalZhRegex),
+        coreImageZh = first(StreamCoreImageZhRegex),
+        definitions = definitions,
+        equivalents = equivalents,
+        charsReceived = raw.length,
+    )
 }
 
 internal class AnalysisFormatFailure(val field: String) : LookupFailure(

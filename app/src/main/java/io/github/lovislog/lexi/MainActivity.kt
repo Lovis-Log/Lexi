@@ -4,25 +4,35 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.produceState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 class MainActivity : ComponentActivity() {
     private val model: LexiModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val transparent = android.graphics.Color.TRANSPARENT
-        enableEdgeToEdge(SystemBarStyle.light(transparent, transparent), SystemBarStyle.light(transparent, transparent))
         val openSettings = intent.getBooleanExtra(OpenSettings, false)
         setContent {
             val appearance by model.appearance.collectAsStateWithLifecycle()
+            val dark = appearance.isDarkActive()
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val barStyle = if (dark) {
+                    SystemBarStyle.dark(transparent)
+                } else {
+                    SystemBarStyle.light(transparent, transparent)
+                }
+                enableEdgeToEdge(barStyle, barStyle)
+                onDispose {}
+            }
             LexiTheme(appearance) {
                 ExampleVocabulary(model) { LexiApp(model, openSettings, onExit = ::finishAffinity) }
             }

@@ -84,7 +84,7 @@ internal object ReviewScheduler {
     private val factor = 0.9.pow(1.0 / decay) - 1.0
 
     fun rate(state: ReviewState, rating: Rating, now: Long): ReviewState {
-        val days = state.lastReviewAt?.let { (now - it).coerceAtLeast(0) / Day } ?: 0L
+        val days = state.lastReviewAt?.let { (now - it).coerceAtLeast(0) / Day.toDouble() } ?: 0.0
         val new = state.phase == ReviewPhase.NEW
         val stability = if (new) weights[rating.grade - 1] else nextStability(state, rating, days)
         val difficulty = if (new) initialDifficulty(rating.grade) else nextDifficulty(state.difficulty, rating)
@@ -130,10 +130,10 @@ internal object ReviewScheduler {
         return reverted.coerceIn(1.0, 10.0)
     }
 
-    private fun nextStability(state: ReviewState, rating: Rating, days: Long): Double {
+    private fun nextStability(state: ReviewState, rating: Rating, days: Double): Double {
         val s = state.stability
         val d = state.difficulty
-        if (days == 0L) {
+        if (days < 1.0) {
             val change = exp(weights[17] * (rating.grade - 3 + weights[18])) * s.pow(-weights[19])
             return (s * if (rating == Rating.GOOD) change.coerceAtLeast(1.0) else change)
                 .coerceIn(0.001, MaxDays.toDouble())

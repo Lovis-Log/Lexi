@@ -7,6 +7,8 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -15,14 +17,19 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,37 +38,50 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal enum class Page(val label: LocalizedText) {
     LOOKUP(LocalizedText("查词", "Lookup")),
@@ -80,9 +100,14 @@ private data class PageContent(
 
 internal fun screenSlide(forward: Boolean, layoutDirection: LayoutDirection): ContentTransform {
     val direction = if (forward == (layoutDirection == LayoutDirection.Ltr)) 1 else -1
-    return slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { it * direction } togetherWith
-        slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { -it * direction }
+    val motion = spring<IntOffset>(dampingRatio = 0.94f, stiffness = 460f)
+    return (slideInHorizontally(motion) { it * direction / 3 } + fadeIn(tween(180))) togetherWith
+        (slideOutHorizontally(motion) { -it * direction / 5 } + fadeOut(tween(130)))
 }
+
+private fun tabCrossfade(): ContentTransform =
+    fadeIn(tween(170, easing = FastOutSlowInEasing)) togetherWith
+        fadeOut(tween(120, easing = FastOutSlowInEasing))
 
 internal data class AppLocation(
     val page: Page,
@@ -114,6 +139,7 @@ internal fun <T> MutableList<T>.popThrough(matches: (T) -> Boolean): T? {
 internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(if (openSettings) Page.SETTINGS else Page.LOOKUP) }
     var navigationForward by remember { mutableStateOf(true) }
+    var lastTransitionWasTab by remember { mutableStateOf(false) }
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var managingHistory by rememberSaveable { mutableStateOf(false) }
     var openAi by rememberSaveable { mutableStateOf(openSettings) }
@@ -214,6 +240,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
     }
 
     fun navigateTo(destination: Page, fromTab: Boolean = false, back: Boolean = false) {
+        lastTransitionWasTab = fromTab
         navigationForward = if (fromTab) destination.ordinal > page.ordinal else !back
         if (page != destination) resetResultFocus()
         page = destination
@@ -236,7 +263,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
         if (resultOpen) {
             val sameRequest = current.resultOpen && current.query == query && current.context == context
             if (!sameRequest) {
-                if (previous.lookup == LookupState.Loading) runLookup()
+                if (previous.lookup == LookupState.Loading || previous.lookup is LookupState.Streaming) runLookup()
                 else model.restoreLookup(previous.lookup, previous.spelling)
             }
         } else if (!historyOpen) {
@@ -357,206 +384,251 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
             }
         }
     } else Modifier
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(trackPointer)) {
-        AtmosphereLayer(Modifier.matchParentSize()) { pointer }
-        Scaffold(
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            snackbarHost = {
-                SnackbarHost(snackbar, Modifier.padding(bottom = if (page == Page.LIBRARY && managingLibrary) 78.dp else 0.dp))
-            },
-            bottomBar = {
-                AnimatedVisibility(
-                    visible = !showPhotos && (page != Page.LIBRARY || !managingLibrary),
-                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+    val ambientLayer = rememberGraphicsLayer()
+    val sceneLayer = rememberGraphicsLayer()
+    val dockVisible = !showPhotos && (page != Page.LIBRARY || !managingLibrary)
+    val dockBottomInset = if (dockVisible) 98.dp else 0.dp
+
+    CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+        LocalBackdrop provides BackdropState(ambient = ambientLayer, scene = sceneLayer),
+        LocalDockBottomInset provides dockBottomInset,
+    ) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).then(trackPointer)) {
+            // Tier-1 + Tier-2 live GPU backdrop capture:
+            // - ambientLayer records background + aurora for in-page glass cards
+            // - sceneLayer records full-bleed scrolling pages so the floating Liquid Glass dock blurs & refracts live content!
+            Box(
+                Modifier.fillMaxSize().drawWithContent {
+                    sceneLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(sceneLayer)
+                },
+            ) {
+                Box(
+                    Modifier.matchParentSize().drawWithContent {
+                        ambientLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(ambientLayer)
+                    },
                 ) {
-                    FloatingNavigation(page, appearance.reviewEnabled) { selected ->
-                        if (selected == Page.LOOKUP) {
-                            if (page == Page.LOOKUP || !resultOpen) {
-                                backStack.clear()
-                                resetPage(Page.LOOKUP)
-                                closeResult()
+                    Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.background))
+                    AtmosphereLayer(Modifier.matchParentSize()) { pointer }
+                }
+
+                val content = PageContent(
+                    page, history = page == Page.LOOKUP && historyOpen,
+                    resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && !showPhotos },
+                    photo = showPhotos,
+                    stateKey = pageKey(page, page == Page.LOOKUP && historyOpen),
+                )
+                AnimatedContent(
+                    targetState = content,
+                    modifier = Modifier.fillMaxSize().statusBarsPadding().clipToBounds(),
+                    contentAlignment = Alignment.TopCenter,
+                    transitionSpec = {
+                        val isTopLevelTabSwitch = lastTransitionWasTab &&
+                            initialState.resultVisit == null && targetState.resultVisit == null &&
+                            !initialState.history && !targetState.history &&
+                            !initialState.photo && !targetState.photo
+                        if (isTopLevelTabSwitch) tabCrossfade()
+                        else screenSlide(navigationForward, layoutDirection)
+                    },
+                    label = "Page content",
+                ) { shown ->
+                    val modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
+                    when {
+                        shown.photo -> PhotoLookup(
+                            active = showPhotos,
+                            sending = photoSubmitted && lookup is LookupState.Loading,
+                            completed = photoSubmitted && lookup is LookupState.Ready,
+                            failure = (lookup as? LookupState.Failed)?.takeIf { photoSubmitted },
+                            onDismiss = {
+                                clearPhotoRequest()
+                                navigationForward = false
+                                showPhotos = false
+                            },
+                            onComplete = {
+                                model.photoOrigin?.let { origin ->
+                                    rememberLocation(if (origin.resultOpen) origin else origin.copy(query = "", context = "",
+                                        lookup = LookupState.Idle, resultOpen = false))
+                                }
+                                (lookup as? LookupState.Ready)?.result?.input?.let { input ->
+                                    query = input.text
+                                    context = input.context
+                                }
+                                contextVersion++
+                                resultOpen = true
+                                checkSpelling = false
+                                photoSubmitted = false
+                                model.photoOrigin = null
+                                navigationForward = true
+                                resetLookupScroll()
+                                showPhotos = false
+                            },
+                            onClearRequest = ::clearPhotoRequest,
+                            onSettings = {
+                                val origin = model.photoOrigin ?: location()
+                                clearPhotoRequest()
+                                showPhotos = false
+                                openAiSettings(origin)
+                            },
+                            onVision = { image ->
+                                if (!photoSubmitted) model.photoOrigin = location()
+                                photoSubmitted = true
+                                model.searchImage(image, if (resultOpen) resultContext else context)
+                            },
+                        )
+                        shown.resultVisit != null -> {
+                            val scroll = remember { lookupScroll }
+                            var lastLookup by remember { mutableStateOf(lookup) }
+                            var lastSpelling by remember { mutableStateOf(spelling) }
+                            var lastInput by remember { mutableStateOf(LookupInput(resultQuery, resultContext)) }
+                            val active = shown == content
+                            if (active) SideEffect {
+                                lastLookup = lookup
+                                lastSpelling = spelling
+                                lastInput = LookupInput(resultQuery, resultContext)
                             }
-                            closeHistory()
-                            openAi = false
-                            navigateTo(Page.LOOKUP, fromTab = true)
-                        } else if (selected != page || historyOpen) {
-                            if (!resultOpen) backStack.clear()
-                            closeHistory()
-                            openAi = false
-                            navigateTo(selected, fromTab = true)
+                            val displayedLookup = if (active) lookup else lastLookup
+                            val input = if (active) LookupInput(resultQuery, resultContext) else lastInput
+                            val keyboardVisible = ime.getBottom(density) > 0
+                            val queryFocus = remember { FocusRequester() }
+                            val contextFocus = remember { FocusRequester() }
+                            var pendingFocus by remember { mutableStateOf<FocusRequester?>(null) }
+                            LaunchedEffect(active, pendingFocus) {
+                                val target = pendingFocus?.takeIf { active } ?: return@LaunchedEffect
+                                withFrameNanos {}
+                                if (target.requestFocus()) keyboard?.show()
+                                pendingFocus = null
+                            }
+                            Column(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
+                                TextButton(onClick = ::goBack, enabled = active) { Text(tr("← 返回", "← Back")) }
+                                Column(
+                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
+                                        .padding(bottom = dockBottomInset + 20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    val showSuggestions = active && resultQueryFocused && keyboardVisible && input.text.isNotBlank()
+                                    LookupSearchBar(
+                                        Modifier.fillMaxWidth(), input.text, input.context, active, shown.resultVisit,
+                                        queryFocus, contextFocus,
+                                        onQuery = { resultQuery = it }, onContext = { resultContext = it },
+                                        onFocusQuery = { if (active) pendingFocus = queryFocus },
+                                        onFocusContext = { if (active) pendingFocus = contextFocus },
+                                        onQueryFocused = { focused ->
+                                            if (active) {
+                                                resultQueryFocused = focused
+                                                if (focused) resultEditing = true
+                                            }
+                                        },
+                                        onContextFocused = { if (active && it) resultEditing = true },
+                                        suggestions = lookupSuggestions(input.text, showSuggestions, personalSearch, model::suggest),
+                                        onSearch = { candidate ->
+                                            if (active) {
+                                                val edited = LookupInput(candidate?.text ?: input.text, input.context).normalized()
+                                                openResult(edited, checkOriginalSpelling = candidate == null)
+                                            }
+                                        },
+                                        onCamera = { if (active) openPhotos() },
+                                    )
+                                    (if (active) spelling else lastSpelling)?.let { hint ->
+                                        SearchSpellingNotice(
+                                            hint,
+                                            displayedLookup == LookupState.Loading || displayedLookup is LookupState.Streaming,
+                                        ) {
+                                            if (active) lookupAgain(it)
+                                        }
+                                    }
+                                    LookupResultContent(
+                                        displayedLookup, cards, working || !active, model::save, model::removeSaved,
+                                        onSettings = { if (active) openAiSettings() },
+                                        onLinkedLookup = { if (active) lookupAgain(it) },
+                                        onRetry = { if (active) runLookup() },
+                                    )
+                                }
+                            }
+                        }
+                        shown.history -> pageState.SaveableStateProvider(shown.stateKey) {
+                            HistoryPage(modifier, history, working, managingHistory, { managingHistory = it },
+                                ::goBack, ::lookupAgain, model::deleteHistory, model::clearHistory)
+                        }
+                        else -> pageState.SaveableStateProvider(shown.stateKey) {
+                            when (shown.page) {
+                                Page.LOOKUP ->
+                                    LookupHome(
+                                        modifier.padding(bottom = dockBottomInset),
+                                        query, context, contextVersion, history, composerAtTop, recentExpanded,
+                                        personalSearch, model::suggest,
+                                        onMoveToTop = {
+                                            recentExpanded = false
+                                            composerAtTop = true
+                                        },
+                                        onRecentExpanded = { expanded ->
+                                            recentExpanded = expanded
+                                            composerAtTop = expanded
+                                        },
+                                        onQuery = { query = it },
+                                        onContext = { context = it },
+                                        onSearch = { candidate ->
+                                            val input = LookupInput(candidate?.text ?: query, context).normalized()
+                                            rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle, resultOpen = false))
+                                            contextVersion++
+                                            openResult(input, checkOriginalSpelling = candidate == null)
+                                        },
+                                        onCamera = ::openPhotos,
+                                        onRecentLookup = ::lookupAgain,
+                                        onHistory = {
+                                            navigationForward = true
+                                            managingHistory = false
+                                            historyOpen = true
+                                        },
+                                    )
+                                Page.REVIEW -> ReviewPage(modifier, cards, working, reviewSession,
+                                    model::syncReviewSession, model::focusReviewCard, model::rate, ::lookupAgain,
+                                    pageActive = shown == content)
+                                Page.LIBRARY -> LibraryPage(
+                                    modifier, cards, working, managingLibrary, shown == content, { if (it) managingLibrary = true else goBack() },
+                                    model::setPaused, model::deleteCards, ::lookupAgain, model::saveCardNote, model::refreshCards,
+                                    refreshProgress,
+                                )
+                                Page.SETTINGS -> SettingsPage(modifier, model, openAi)
+                            }
                         }
                     }
                 }
-            },
-        ) { insets ->
-            val content = PageContent(
-                page, history = page == Page.LOOKUP && historyOpen,
-                resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && !showPhotos },
-                photo = showPhotos,
-                stateKey = pageKey(page, page == Page.LOOKUP && historyOpen),
+            }
+
+            // Floating overlay chrome: sits ABOVE sceneLayer so it refracts & blurs live scrolling content!
+            SnackbarHost(
+                snackbar,
+                Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (page == Page.LIBRARY && managingLibrary) 86.dp else dockBottomInset + 8.dp),
             )
-            AnimatedContent(
-                targetState = content,
-                modifier = Modifier.fillMaxSize().padding(insets).clipToBounds(),
-                contentAlignment = Alignment.TopCenter,
-                transitionSpec = { screenSlide(navigationForward, layoutDirection) },
-                label = "Page content",
-            ) { shown ->
-                val modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
-                when {
-                    shown.photo -> PhotoLookup(
-                        active = showPhotos,
-                        sending = photoSubmitted && lookup is LookupState.Loading,
-                        completed = photoSubmitted && lookup is LookupState.Ready,
-                        failure = (lookup as? LookupState.Failed)?.takeIf { photoSubmitted },
-                        onDismiss = {
-                            clearPhotoRequest()
-                            navigationForward = false
-                            showPhotos = false
-                        },
-                        onComplete = {
-                            model.photoOrigin?.let { origin ->
-                                rememberLocation(if (origin.resultOpen) origin else origin.copy(query = "", context = "",
-                                    lookup = LookupState.Idle, resultOpen = false))
-                            }
-                            (lookup as? LookupState.Ready)?.result?.input?.let { input ->
-                                query = input.text
-                                context = input.context
-                            }
-                            contextVersion++
-                            resultOpen = true
-                            checkSpelling = false
-                            photoSubmitted = false
-                            model.photoOrigin = null
-                            navigationForward = true
-                            resetLookupScroll()
-                            showPhotos = false
-                        },
-                        onClearRequest = ::clearPhotoRequest,
-                        onSettings = {
-                            val origin = model.photoOrigin ?: location()
-                            clearPhotoRequest()
-                            showPhotos = false
-                            openAiSettings(origin)
-                        },
-                        onVision = { image ->
-                            if (!photoSubmitted) model.photoOrigin = location()
-                            photoSubmitted = true
-                            model.searchImage(image, if (resultOpen) resultContext else context)
-                        },
-                    )
-                    shown.resultVisit != null -> {
-                        val scroll = remember { lookupScroll }
-                        var lastLookup by remember { mutableStateOf(lookup) }
-                        var lastSpelling by remember { mutableStateOf(spelling) }
-                        var lastInput by remember { mutableStateOf(LookupInput(resultQuery, resultContext)) }
-                        val active = shown == content
-                        if (active) SideEffect {
-                            lastLookup = lookup
-                            lastSpelling = spelling
-                            lastInput = LookupInput(resultQuery, resultContext)
+
+            AnimatedVisibility(
+                visible = dockVisible,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = expandVertically(
+                    spring(dampingRatio = 0.78f, stiffness = 360f),
+                    expandFrom = Alignment.Bottom,
+                ) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(200), shrinkTowards = Alignment.Bottom) + fadeOut(tween(160)),
+            ) {
+                FloatingNavigation(page, appearance.reviewEnabled) { selected ->
+                    if (selected == Page.LOOKUP) {
+                        if (page == Page.LOOKUP || !resultOpen) {
+                            backStack.clear()
+                            resetPage(Page.LOOKUP)
+                            closeResult()
                         }
-                        val displayedLookup = if (active) lookup else lastLookup
-                        val input = if (active) LookupInput(resultQuery, resultContext) else lastInput
-                        val keyboardVisible = ime.getBottom(density) > 0
-                        val queryFocus = remember { FocusRequester() }
-                        val contextFocus = remember { FocusRequester() }
-                        var pendingFocus by remember { mutableStateOf<FocusRequester?>(null) }
-                        LaunchedEffect(active, pendingFocus) {
-                            val target = pendingFocus?.takeIf { active } ?: return@LaunchedEffect
-                            withFrameNanos {}
-                            if (target.requestFocus()) keyboard?.show()
-                            pendingFocus = null
-                        }
-                        Column(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
-                            TextButton(onClick = ::goBack, enabled = active) { Text(tr("← 返回", "← Back")) }
-                            Column(
-                                Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                val showSuggestions = active && resultQueryFocused && keyboardVisible && input.text.isNotBlank()
-                                LookupSearchBar(
-                                    Modifier.fillMaxWidth(), input.text, input.context, active, shown.resultVisit,
-                                    queryFocus, contextFocus,
-                                    onQuery = { resultQuery = it }, onContext = { resultContext = it },
-                                    onFocusQuery = { if (active) pendingFocus = queryFocus },
-                                    onFocusContext = { if (active) pendingFocus = contextFocus },
-                                    onQueryFocused = { focused ->
-                                        if (active) {
-                                            resultQueryFocused = focused
-                                            if (focused) resultEditing = true
-                                        }
-                                    },
-                                    onContextFocused = { if (active && it) resultEditing = true },
-                                    suggestions = lookupSuggestions(input.text, showSuggestions, personalSearch, model::suggest),
-                                    onSearch = { candidate ->
-                                        if (active) {
-                                            val edited = LookupInput(candidate?.text ?: input.text, input.context).normalized()
-                                            openResult(edited, checkOriginalSpelling = candidate == null)
-                                        }
-                                    },
-                                    onCamera = { if (active) openPhotos() },
-                                )
-                                (if (active) spelling else lastSpelling)?.let { hint ->
-                                    SearchSpellingNotice(hint, displayedLookup == LookupState.Loading) {
-                                        if (active) lookupAgain(it)
-                                    }
-                                }
-                                LookupResultContent(
-                                    displayedLookup, cards, working || !active, model::save, model::removeSaved,
-                                    onSettings = { if (active) openAiSettings() },
-                                    onLinkedLookup = { if (active) lookupAgain(it) },
-                                    onRetry = { if (active) runLookup() },
-                                )
-                            }
-                        }
-                    }
-                    shown.history -> pageState.SaveableStateProvider(shown.stateKey) {
-                        HistoryPage(modifier, history, working, managingHistory, { managingHistory = it },
-                            ::goBack, ::lookupAgain, model::deleteHistory, model::clearHistory)
-                    }
-                    else -> pageState.SaveableStateProvider(shown.stateKey) {
-                        when (shown.page) {
-                            Page.LOOKUP ->
-                                LookupHome(
-                                    modifier.consumeWindowInsets(insets),
-                                    query, context, contextVersion, history, composerAtTop, recentExpanded,
-                                    personalSearch, model::suggest,
-                                    onMoveToTop = {
-                                        recentExpanded = false
-                                        composerAtTop = true
-                                    },
-                                    onRecentExpanded = { expanded ->
-                                        recentExpanded = expanded
-                                        composerAtTop = expanded
-                                    },
-                                    onQuery = { query = it },
-                                    onContext = { context = it },
-                                    onSearch = { candidate ->
-                                        val input = LookupInput(candidate?.text ?: query, context).normalized()
-                                        rememberLocation(location().copy(query = "", context = "", lookup = LookupState.Idle, resultOpen = false))
-                                        contextVersion++
-                                        openResult(input, checkOriginalSpelling = candidate == null)
-                                    },
-                                    onCamera = ::openPhotos,
-                                    onRecentLookup = ::lookupAgain,
-                                    onHistory = {
-                                        navigationForward = true
-                                        managingHistory = false
-                                        historyOpen = true
-                                    },
-                                )
-                            Page.REVIEW -> ReviewPage(modifier, cards, working, reviewSession,
-                                model::syncReviewSession, model::focusReviewCard, model::rate, ::lookupAgain,
-                                pageActive = shown == content)
-                            Page.LIBRARY -> LibraryPage(
-                                modifier, cards, working, managingLibrary, shown == content, { if (it) managingLibrary = true else goBack() },
-                                model::setPaused, model::deleteCards, ::lookupAgain, model::saveCardNote, model::refreshCards,
-                                refreshProgress,
-                            )
-                            Page.SETTINGS -> SettingsPage(modifier, model, openAi)
-                        }
+                        closeHistory()
+                        openAi = false
+                        navigateTo(Page.LOOKUP, fromTab = true)
+                    } else if (selected != page || historyOpen) {
+                        if (!resultOpen) backStack.clear()
+                        closeHistory()
+                        openAi = false
+                        navigateTo(selected, fromTab = true)
                     }
                 }
             }
@@ -606,12 +678,15 @@ private fun LookupHome(
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val showSuggestions = queryFocused && keyboardVisible && query.isNotBlank()
     val matches = lookupSuggestions(query, showSuggestions, personal, suggest)
-    val position = remember { Animatable(if (atTop) -1f else -0.48f) }
+    val position = remember { Animatable(if (atTop) 0f else 1f) }
     var focusAfterMotion by remember { mutableStateOf<FocusRequester?>(null) }
     LaunchedEffect(atTop, focusAfterMotion) {
-        val anchor = if (atTop) -1f else -0.48f
+        val anchor = if (atTop) 0f else 1f
         val moved = position.value != anchor
-        if (moved) position.animateTo(anchor, tween(280, easing = FastOutSlowInEasing))
+        if (moved) position.animateTo(
+            anchor,
+            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+        )
         if (atTop) focusAfterMotion?.let { target ->
             if (!moved && target == contextFocus) delay(100)
             withFrameNanos {}
@@ -622,7 +697,17 @@ private fun LookupHome(
 
     Box(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
         Column(
-            Modifier.widthIn(max = 480.dp).fillMaxWidth().align(BiasAlignment(0f, position.value))
+            Modifier.widthIn(max = 480.dp).fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val freeSpace = (constraints.maxHeight - placeable.height).coerceAtLeast(0)
+                    val centeredY = (freeSpace * 0.26f).roundToInt()
+                    val y = (centeredY * position.value).roundToInt()
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        val x = ((constraints.maxWidth - placeable.width) / 2f).roundToInt().coerceAtLeast(0)
+                        placeable.placeRelative(x, y)
+                    }
+                }
                 .padding(top = 12.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -668,18 +753,25 @@ private fun LookupHome(
 @Composable
 private fun LookupWordmark(modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Text(
-        "Lexi",
+    Row(
         modifier.semantics { heading() },
-        style = MaterialTheme.typography.displayLarge.copy(
-            brush = Brush.horizontalGradient(
-                listOf(colors.onPrimaryContainer, Color(0xFF217C83), Color(0xFF2C64CF)),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            "Lexi",
+            style = MaterialTheme.typography.displayLarge.copy(
+                color = colors.onBackground,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-1.6).sp,
             ),
-            fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-3).sp,
-        ),
-    )
+        )
+        Box(
+            Modifier.padding(bottom = 14.dp).size(9.dp)
+                .background(colors.primary, CircleShape),
+        )
+    }
 }
 
 @Composable
@@ -714,10 +806,11 @@ internal fun SelectionWindow(
         previous.removeLastOrNull()?.let(::restoreLookup)
     }
 
-    Surface(
+    LiquidGlassSurface(
         modifier = Modifier.fillMaxWidth().heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.78f),
-        color = MaterialTheme.colorScheme.background,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(28.dp),
+        cornerRadius = 28.dp,
+        variant = GlassVariant.SHEET,
     ) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -728,7 +821,7 @@ internal fun SelectionWindow(
                 TextButton(onClick = onClose) { Text(tr("关闭", "Close")) }
             }
             SelectionLookupForm(
-                query, context, loading = lookup is LookupState.Loading,
+                query, context, loading = lookup is LookupState.Loading || lookup is LookupState.Streaming,
                 onQuery = {
                     query = it
                     if (submitted) {
@@ -820,36 +913,168 @@ internal fun PageTitle(name: String, page: Page? = null) {
 
 @Composable
 private fun FloatingNavigation(page: Page, reviewEnabled: Boolean, select: (Page) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val tabs = remember(reviewEnabled) {
+        if (reviewEnabled) Page.entries else Page.entries.filter { it != Page.REVIEW }
+    }
+    val selectedIndex = tabs.indexOf(page).coerceAtLeast(0)
+
+    // Locked-120fps iOS 26 interactive dock: synchronous 1:1 finger tracking + taut spring settle.
+    val settledIndex = remember { Animatable(selectedIndex.toFloat()) }
+    var dragIndex by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
+    var touching by remember { mutableStateOf(false) }
+    var dragging by remember { mutableStateOf(false) }
+    var smoothedVel by remember { mutableFloatStateOf(0f) }
+    var hoveredIndex by remember { mutableIntStateOf(selectedIndex) }
+    val currentSelect by rememberUpdatedState(select)
+
+    LaunchedEffect(selectedIndex, dragging) {
+        if (!dragging) {
+            hoveredIndex = selectedIndex
+            settledIndex.snapTo(dragIndex)
+            settledIndex.animateTo(
+                selectedIndex.toFloat(),
+                spring(dampingRatio = 0.80f, stiffness = 420f),
+            )
+            dragIndex = selectedIndex.toFloat()
+        }
+    }
+
+    val lift by animateFloatAsState(
+        targetValue = when {
+            dragging -> 1f
+            touching -> 0.55f
+            else -> 0f
+        },
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+        label = "Dock lens lift",
+    )
+    val stretch by animateFloatAsState(
+        targetValue = if (dragging) (abs(smoothedVel) / 70f).coerceIn(0f, 0.065f) else 0f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+        label = "Dock velocity stretch",
+    )
+
     Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 9.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        FrostedCard(Modifier.widthIn(max = 510.dp).fillMaxWidth(), radius = 40) {
-            BoxWithConstraints(Modifier.padding(5.dp).selectableGroup()) {
-                val tabs = if (reviewEnabled) Page.entries else Page.entries.filter { it != Page.REVIEW }
+        LiquidGlassBackdrop(
+            modifier = Modifier.widthIn(max = 500.dp).fillMaxWidth(),
+            shape = CircleShape,
+            cornerRadius = 34.dp,
+            variant = GlassVariant.CHROME,
+            useSceneBackdrop = true,
+            blurRadius = 22.dp,
+            refraction = 7.dp,
+            dispersion = 1.1.dp,
+        ) {
+            BoxWithConstraints(
+                Modifier.padding(5.dp).selectableGroup()
+                    .pointerInput(tabs) {
+                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val tabPx = widthPx / tabs.size
+                        val slop = viewConfiguration.touchSlop
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            touching = true
+                            smoothedVel = 0f
+                            val startX = down.position.x
+                            val downTab = (startX / tabPx).toInt().coerceIn(0, tabs.lastIndex)
+                            hoveredIndex = downTab
+                            var totalMove = 0f
+                            var movedIntoDrag = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    val target = if (movedIntoDrag) hoveredIndex else downTab
+                                    if (!movedIntoDrag) dragIndex = settledIndex.value
+                                    dragging = false
+                                    touching = false
+                                    smoothedVel = 0f
+                                    if (target != selectedIndex || tabs[target] == Page.LOOKUP) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    currentSelect(tabs[target])
+                                    break
+                                }
+                                val delta = change.positionChange()
+                                totalMove += abs(delta.x)
+                                if (!movedIntoDrag && totalMove > slop * 0.45f) {
+                                    movedIntoDrag = true
+                                    dragging = true
+                                    dragIndex = ((change.position.x / tabPx) - 0.5f)
+                                        .coerceIn(0f, (tabs.size - 1).toFloat())
+                                }
+                                if (movedIntoDrag) {
+                                    change.consume()
+                                    smoothedVel = smoothedVel * 0.72f + delta.x * 0.28f
+                                    val targetPos = ((change.position.x / tabPx) - 0.5f)
+                                        .coerceIn(0f, (tabs.size - 1).toFloat())
+                                    val nextHover = targetPos.roundToInt().coerceIn(0, tabs.lastIndex)
+                                    if (nextHover != hoveredIndex) {
+                                        hoveredIndex = nextHover
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    dragIndex = targetPos
+                                }
+                            }
+                            dragging = false
+                            touching = false
+                            smoothedVel = 0f
+                        }
+                    },
+            ) {
                 val tabWidth = maxWidth / tabs.size
-                val offset by animateDpAsState(
-                    tabWidth * tabs.indexOf(page).coerceAtLeast(0),
-                    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
-                    label = "Selected tab",
-                )
-                Box(
-                    Modifier.offset(x = offset).width(tabWidth).height(53.dp)
-                        .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                val tabWidthPx = with(density) { tabWidth.toPx() }
+                LiquidGlassLens(
+                    modifier = Modifier
+                        .offset {
+                            val pos = if (dragging) dragIndex else settledIndex.value
+                            IntOffset((pos * tabWidthPx).roundToInt(), 0)
+                        }
+                        .width(tabWidth)
+                        .height(54.dp)
+                        .graphicsLayer {
+                            scaleX = 1f + 0.04f * lift + stretch
+                            scaleY = 1f + 0.05f * lift - stretch * 0.45f
+                        },
+                    cornerRadius = 27.dp,
+                    activeLift = lift,
+                    useSceneBackdrop = true,
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    tabs.forEach { tab ->
-                        val active = tab == page
-                        val color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                    tabs.forEachIndexed { idx, tab ->
+                        val active = if (dragging) idx == hoveredIndex else tab == page
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (active && dragging) 1.09f else if (active) 1.03f else 1f,
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 500f),
+                            label = "Tab icon scale",
+                        )
+                        val color = if (active) colors.primary else colors.onSurfaceVariant
                         Column(
-                            Modifier.weight(1f).height(53.dp).clip(CircleShape)
-                                .selectable(selected = active, role = Role.Tab, onClick = { select(tab) }),
+                            Modifier.weight(1f).height(54.dp)
+                                .clip(CircleShape)
+                                .semantics(mergeDescendants = true) {
+                                    role = Role.Tab
+                                    selected = active
+                                },
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            PageIcon(tab, color)
-                            Text(tab.label.display(), style = MaterialTheme.typography.labelMedium,
-                                color = color, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
+                            Box(Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale }) {
+                                PageIcon(tab, color)
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                tab.label.display(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = color,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            )
                         }
                     }
                 }

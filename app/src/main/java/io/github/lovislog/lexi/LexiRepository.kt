@@ -2,6 +2,7 @@ package io.github.lovislog.lexi
 
 import android.content.ContentResolver
 import android.net.Uri
+import android.util.LruCache
 import androidx.room.withTransaction
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -38,16 +39,41 @@ internal class LexiRepository(
 ) {
     private val dao = database.lexiDao()
     private val lookupLock = Mutex()
-    val cards = dao.observeCards().map { rows -> rows.map(CardRow::toCard) }
+    private val decodedResults = LruCache<String, LookupResult>(512)
+    private val historyMeanings = LruCache<String, String>(512)
+
+    private fun decodeResultCached(json: String): LookupResult? {
+        val key = "${json.length}:${json.hashCode()}"
+        decodedResults.get(key)?.let { return it }
+        return try {
+            lexiJson.decodeFromString<LookupResult>(json).also { decodedResults.put(key, it) }
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+
+    private fun CardRow.toCardSafe(): SavedCard? {
+        val result = decodeResultCached(resultJson) ?: return null
+        val reviewPhase = ReviewPhase.entries.firstOrNull { it.name == phase } ?: ReviewPhase.NEW
+        return SavedCard(
+            result, savedAt,
+            ReviewState(dueAt, lastReviewAt, stability, difficulty, reviews, lapses, reviewPhase),
+            archived, firstReviewAt, lastCompletedAt, note,
+        )
+    }
+
+    val cards = dao.observeCards()
+        .map { rows -> rows.mapNotNull { it.toCardSafe() } }
+        .flowOn(Dispatchers.Default)
 
     val history = dao.observeHistory().map { rows ->
         rows.map { (entry, cachedResult, savedResult) ->
             val meaning = sequenceOf(cachedResult, savedResult).filterNotNull().firstNotNullOfOrNull { json ->
-                try {
-                    lexiJson.decodeFromString<LookupResult>(json).listMeaning.takeIf { it.isNotBlank() }
-                } catch (_: SerializationException) {
-                    null
-                }
+                val cacheKey = "${json.length}:${json.hashCode()}"
+                historyMeanings.get(cacheKey)?.takeIf(String::isNotBlank)
+                    ?: decodeResultCached(json)?.listMeaning?.takeIf(String::isNotBlank)?.also {
+                        historyMeanings.put(cacheKey, it)
+                    }
             }
             HistoryEntry(entry, meaning.orEmpty())
         }
@@ -58,7 +84,12 @@ internal class LexiRepository(
     }
     suspend fun clearHistory() = dao.clearHistory()
 
-    suspend fun lookup(input: LookupInput): LookupResult {
+    suspend fun lookup(input: LookupInput): LookupResult = lookupStreaming(input, onPreview = null)
+
+    suspend fun lookupStreaming(
+        input: LookupInput,
+        onPreview: ((StreamingPreview) -> Unit)?,
+    ): LookupResult {
         val normalized = input.normalized()
         if (!normalized.isValid()) throw LookupFailure("请输入要查询的内容。查询最多 800 字，上下文最多 1600 字。", "Enter a query of up to 800 characters and context of up to 1600 characters.")
 
@@ -68,14 +99,18 @@ internal class LexiRepository(
                 return result
             }
             cached(normalized, LookupSchemaVersion)?.let { return@withLock remember(it) }
-            val saved = dao.card(normalized.identity)?.toCard()?.result?.takeIf { it.input == normalized }
+            val saved = dao.card(normalized.identity)?.toCardSafe()?.result?.takeIf { it.input == normalized }
             if (saved != null) return@withLock remember(saved)
             val legacy = dao.cachedAnyVersion(normalized.identity)
             if (legacy != null) cachedResult(legacy, normalized)?.let { return@withLock remember(it) }
             val config = settings.config() ?: throw LookupFailure(
                 "请先到设置填写模型名称和 API Key。", "Configure your model and API key in Settings.", opensSettings = true,
             )
-            val explanation = service.explain(normalized, config)
+            val explanation = if (onPreview != null) {
+                service.explainStreaming(normalized, config, onPreview)
+            } else {
+                service.explain(normalized, config)
+            }
             val result = LookupResult(normalized, explanation)
             cache(result)
             remember(result)
@@ -86,20 +121,18 @@ internal class LexiRepository(
         dao.cached(input.identity, version)?.let { cachedResult(it, input) }
 
     private fun cachedResult(row: CachedLookup, input: LookupInput): LookupResult? =
-        try {
-            lexiJson.decodeFromString<LookupResult>(row.resultJson).takeIf {
-                val matches = if (row.version >= 5) it.input == input else it.id == input.identity
-                matches && it.explanation.isValid()
-            }
-        } catch (_: SerializationException) {
-            null
+        decodeResultCached(row.resultJson)?.takeIf {
+            val matches = if (row.version >= 5) it.input == input else it.id == input.identity
+            matches && it.explanation.isValid()
         }
+
     private suspend fun cache(result: LookupResult) {
-        dao.cache(CachedLookup(result.id, LookupSchemaVersion, lexiJson.encodeToString(result)))
+        val json = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
+        dao.cache(CachedLookup(result.id, LookupSchemaVersion, json))
     }
 
     suspend fun refreshCard(id: String): Boolean = lookupLock.withLock {
-        val original = dao.card(id)?.toCard() ?: return@withLock false
+        val original = dao.card(id)?.toCardSafe() ?: return@withLock false
         if (original.result.explanation.analysisVersion >= LookupSchemaVersion) return@withLock false
         val input = original.result.input
         val fresh = cached(input, LookupSchemaVersion) ?: run {
@@ -108,44 +141,58 @@ internal class LexiRepository(
             )
             LookupResult(input, service.explain(input, config))
         }
+        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(fresh) }
         database.withTransaction {
             val current = dao.card(id) ?: return@withTransaction false
+            val currentCard = current.toCardSafe() ?: return@withTransaction false
             if (current.savedAt != original.savedAt ||
-                current.toCard().result.explanation.analysisVersion >= LookupSchemaVersion) return@withTransaction false
-            dao.update(current.copy(resultJson = lexiJson.encodeToString(fresh)))
-            cache(fresh)
+                currentCard.result.explanation.analysisVersion >= LookupSchemaVersion) return@withTransaction false
+            dao.update(current.copy(resultJson = encoded))
+            dao.cache(CachedLookup(fresh.id, LookupSchemaVersion, encoded))
             true
         }
     }
 
     suspend fun lookupImage(base64Jpeg: String, context: String): LookupResult = lookupLock.withLock {
+        val normalizedContext = LookupInput("", context).normalized().context
+        if (normalizedContext.length > LookupInput.MaxContextLength || '\u0000' in normalizedContext) {
+            throw LookupFailure("上下文过长，请精简后再试。", "Context is too long. Shorten it and try again.")
+        }
+        if (base64Jpeg.isBlank() || base64Jpeg.length > MaxImageBase64Length) {
+            throw LookupFailure("图片过大或无效，请重新框选较小的区域。", "The image is too large or invalid. Select a smaller region.")
+        }
         val config = settings.config()
             ?: throw LookupFailure("请先在设置中保存 AI 接口配置。", "Save an AI endpoint configuration in Settings.", opensSettings = true)
-        val result = service.explainImage(base64Jpeg, LookupInput("", context).normalized().context, config)
+        val result = service.explainImage(base64Jpeg, normalizedContext, config)
+        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
         database.withTransaction {
-            cache(result)
+            dao.cache(CachedLookup(result.id, LookupSchemaVersion, encoded))
             dao.recordHistory(HistoryRow(result.id, result.input.text, result.input.context, System.currentTimeMillis()))
         }
         result
     }
 
-    suspend fun save(result: LookupResult): Boolean = database.withTransaction {
-        val existing = dao.card(result.id)
-        if (existing != null) {
-            if (existing.toCard().result.explanation.analysisVersion < result.explanation.analysisVersion) {
-                dao.update(existing.copy(resultJson = lexiJson.encodeToString(result)))
-                return@withTransaction true
+    suspend fun save(result: LookupResult): Boolean {
+        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
+        return database.withTransaction {
+            val existing = dao.card(result.id)
+            if (existing != null) {
+                val existingVersion = existing.toCardSafe()?.result?.explanation?.analysisVersion ?: 0
+                if (existingVersion < result.explanation.analysisVersion) {
+                    dao.update(existing.copy(resultJson = encoded))
+                    return@withTransaction true
+                }
+                return@withTransaction false
             }
-            return@withTransaction false
+            val now = System.currentTimeMillis()
+            dao.add(SavedCard(result, now, ReviewState(dueAt = now)).toRow(encoded))
+            false
         }
-        val now = System.currentTimeMillis()
-        dao.add(SavedCard(result, now, ReviewState(dueAt = now)).toRow())
-        false
     }
 
     suspend fun rate(card: SavedCard, rating: Rating, dailyLimit: Int, sameSession: Boolean): SavedCard? =
         database.withTransaction {
-            val latest = dao.card(card.id)?.toCard() ?: return@withTransaction null
+            val latest = dao.card(card.id)?.toCardSafe() ?: return@withTransaction null
             val now = System.currentTimeMillis()
             val day = reviewDay(now)
             val canRepeat = sameSession && day.includes(latest.schedule.lastReviewAt)
@@ -154,7 +201,7 @@ internal class LexiRepository(
             }
             if (!day.includes(latest.schedule.lastReviewAt)) {
                 val reviewed = dao.reviewedResults(day.start, day.end)
-                    .mapTo(mutableSetOf()) { lexiJson.decodeFromString<LookupResult>(it).reviewWordKey }
+                    .mapNotNullTo(mutableSetOf()) { decodeResultCached(it)?.reviewWordKey }
                 if (reviewed.size >= dailyLimit && latest.result.reviewWordKey !in reviewed) return@withTransaction null
             }
             val updated = latest.copy(
@@ -180,7 +227,7 @@ internal class LexiRepository(
     }
 
     suspend fun export(uri: Uri): Int = withContext(Dispatchers.IO) {
-        val all = dao.allCards().map(CardRow::toCard)
+        val all = dao.allCards().mapNotNull { it.toCardSafe() }
         val bytes = lexiJson.encodeToString(Backup(BackupVersion, all)).toByteArray(Charsets.UTF_8)
         if (bytes.size > BackupLimit) throw LookupFailure("词库超过当前版本可导出的大小。", "The library is too large to export.")
         resolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
@@ -191,7 +238,7 @@ internal class LexiRepository(
     suspend fun exportPdf(uri: Uri, ids: List<String>): Int = withContext(Dispatchers.IO) {
         val cards = database.withTransaction {
             ids.distinct().chunked(900).flatMap { dao.cardsByIds(it) }
-        }.sortedWith(compareByDescending<CardRow> { it.savedAt }.thenBy { it.id }).map(CardRow::toCard)
+        }.sortedWith(compareByDescending<CardRow> { it.savedAt }.thenBy { it.id }).mapNotNull { it.toCardSafe() }
         if (cards.isEmpty()) throw LookupFailure("所选词卡已不存在。", "The selected cards no longer exist.")
         resolver.openOutputStream(uri, "wt")?.use { writeVocabularyPdf(it, cards) }
             ?: throw IOException("Could not open PDF")
@@ -228,10 +275,10 @@ internal class LexiRepository(
                     if (existing == null) {
                         if (dao.add(card.toRow()) != -1L) added++
                     } else {
-                        val current = existing.toCard().result
+                        val current = existing.toCardSafe()?.result
                         val incoming = card.result
-                        if (incoming.input == current.input &&
-                            incoming.explanation.analysisVersion > current.explanation.analysisVersion) {
+                        if (current == null || (incoming.input == current.input &&
+                            incoming.explanation.analysisVersion > current.explanation.analysisVersion)) {
                             dao.update(existing.copy(resultJson = lexiJson.encodeToString(incoming)))
                             if (incoming.explanation.analysisVersion == LookupSchemaVersion) cache(incoming)
                             updated++
@@ -246,6 +293,7 @@ internal class LexiRepository(
 
 private const val BackupVersion = 1
 private const val BackupLimit = 20 * 1024 * 1024
+private const val MaxImageBase64Length = 6 * 1024 * 1024
 internal const val MaxCardNoteLength = 4_000
 
 @Serializable
@@ -259,14 +307,8 @@ private fun SavedCard.isValid(): Boolean {
         listOfNotNull(firstReviewAt, lastCompletedAt).all { schedule.lastReviewAt != null && it in 1..schedule.lastReviewAt }
 }
 
-private fun SavedCard.toRow() = CardRow(
-    id, lexiJson.encodeToString(result), savedAt,
+private fun SavedCard.toRow(encodedResult: String = lexiJson.encodeToString(result)) = CardRow(
+    id, encodedResult, savedAt,
     schedule.dueAt, schedule.lastReviewAt, schedule.stability, schedule.difficulty,
     schedule.reviews, schedule.lapses, schedule.phase.name, archived, firstReviewAt, lastCompletedAt, note,
-)
-
-private fun CardRow.toCard() = SavedCard(
-    lexiJson.decodeFromString<LookupResult>(resultJson), savedAt,
-    ReviewState(dueAt, lastReviewAt, stability, difficulty, reviews, lapses, ReviewPhase.valueOf(phase)),
-    archived, firstReviewAt, lastCompletedAt, note,
 )

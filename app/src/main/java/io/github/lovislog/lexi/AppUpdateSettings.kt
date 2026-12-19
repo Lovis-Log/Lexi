@@ -66,6 +66,7 @@ internal fun AppUpdateSettings(updates: AppUpdates) {
             val percent = update.percent
             Text(tr("正在下载更新 · $percent%", "Downloading update · $percent%"))
             LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            TextButton(onClick = updates::cancelDownload) { Text(tr("取消下载", "Cancel download")) }
         }
         is AppUpdateState.Ready -> {
             Text(tr("已下载 ${update.release.tag}，可以安装。", "${update.release.tag} is ready to install."))

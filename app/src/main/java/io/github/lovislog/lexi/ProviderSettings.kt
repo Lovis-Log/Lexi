@@ -45,6 +45,15 @@ internal fun reasoningOptions(base: String, model: String): List<ReasoningEffort
     else -> emptyList()
 }
 
+internal fun recommendedReasoning(base: String, model: String): ReasoningEffort {
+    val options = reasoningOptions(base, model)
+    return when {
+        ReasoningEffort.OFF in options -> ReasoningEffort.OFF
+        ReasoningEffort.MINIMAL in options -> ReasoningEffort.MINIMAL
+        else -> ReasoningEffort.DEFAULT
+    }
+}
+
 internal class ProviderSettings(context: Context) {
     private val store = PreferenceDataStoreFactory.create {
         File(context.noBackupFilesDir, "provider.preferences_pb")

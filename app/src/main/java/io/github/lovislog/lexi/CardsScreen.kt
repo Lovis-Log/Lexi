@@ -15,9 +15,11 @@ import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,10 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -59,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -72,15 +76,26 @@ internal fun ReviewPage(
     var showDue by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    val limit = LocalAppearance.current.dailyLimit
+    val day = remember(now) { reviewDay(now) }
+    val active = remember(cards) { cards.filterNot { it.archived }.associateBy { it.id } }
+    val nextUpcomingBoundary = remember(active, day, now) {
+        val nextDue = active.values.asSequence()
+            .map { it.schedule.dueAt }
+            .filter { it > now }
+            .minOrNull()
+        if (nextDue != null) minOf(nextDue, day.end) else day.end
+    }
+    LaunchedEffect(pageActive, nextUpcomingBoundary) {
+        if (!pageActive) return@LaunchedEffect
+        now = System.currentTimeMillis()
         while (true) {
+            val wait = (nextUpcomingBoundary - System.currentTimeMillis()).coerceIn(1_000L, 60_000L)
+            delay(wait)
             now = System.currentTimeMillis()
-            delay(1_000)
+            if (now >= nextUpcomingBoundary) break
         }
     }
-    val limit = LocalAppearance.current.dailyLimit
-    val day = reviewDay(now)
-    val active = remember(cards) { cards.filterNot { it.archived }.associateBy { it.id } }
     val reviewedWords = remember(cards, day) {
         cards.filter { day.includes(it.schedule.lastReviewAt) }.mapTo(mutableSetOf()) { it.result.reviewWordKey }
     }
@@ -104,8 +119,10 @@ internal fun ReviewPage(
     val head = queue.firstOrNull()
     val card = head?.second
 
+    val dockBottom = LocalDockBottomInset.current
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
+        modifier.verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PageTitle(tr("复习", "Review"), Page.REVIEW)
@@ -190,9 +207,14 @@ private fun ReviewCard(
     var flipped by rememberSaveable { mutableStateOf(false) }
     var showHints by rememberSaveable { mutableStateOf(false) }
     val angle by animateFloatAsState(
-        if (flipped) 180f else 0f, tween(420, easing = FastOutSlowInEasing), label = "Card flip",
+        if (flipped) 180f else 0f,
+        spring(dampingRatio = 0.84f, stiffness = 260f),
+        label = "Card flip",
     )
     val back = angle > 90f
+    val glass = LocalLexiGlass.current
+    val flipInteraction = remember { MutableInteractionSource() }
+    val glareAlpha = (1f - abs(angle - 90f) / 90f).coerceIn(0f, 1f) * if (glass.isDark) 0.14f else 0.28f
     val answer = card.result.explanation
     val faces = remember(card.result, expression) { card.result.reviewFaces(expression) }
     val face = if (back) faces.back else faces.front
@@ -205,26 +227,53 @@ private fun ReviewCard(
     val badge = if (back) tr("答案解析", "Answer") else "$mode · $status"
     val flipLabel = if (flipped) tr("翻回题面", "Flip to prompt") else tr("翻到答案", "Flip to answer")
     val flipHint = tr("轻触卡片翻转", "Tap card to flip")
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
+    val goodDueAt = remember(card.id, card.schedule, now / 60_000L) {
+        ReviewScheduler.rate(card.schedule, Rating.GOOD, now).dueAt
+    }
 
     Box(Modifier.fillMaxWidth().padding(bottom = if (count > 1) 14.dp else 0.dp)) {
         if (count > 2) {
             Box(Modifier.matchParentSize().offset(y = 14.dp).padding(horizontal = 24.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f), shape)
+                .border(1.dp, glass.insetBorder, shape))
         }
         if (count > 1) {
             Box(Modifier.matchParentSize().offset(y = 7.dp).padding(horizontal = 12.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, shape))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f), shape)
+                .border(1.dp, glass.insetBorder, shape))
         }
         FrostedCard(
-            Modifier.fillMaxWidth().graphicsLayer {
-                rotationY = if (angle <= 90f) angle else angle - 180f
-                cameraDistance = 14f * density
-            }, radius = 25,
+            Modifier.fillMaxWidth()
+                .liquidPress(flipInteraction, pressedScale = 0.985f)
+                .graphicsLayer {
+                    rotationY = if (angle <= 90f) angle else angle - 180f
+                    cameraDistance = 16f * density
+                }
+                .drawWithContent {
+                    drawContent()
+                    if (glareAlpha > 0.005f) {
+                        val sweep = (angle / 180f) * size.width
+                        drawRect(
+                            Brush.linearGradient(
+                                colors = listOf(Color.Transparent, Color.White.copy(alpha = glareAlpha), Color.Transparent),
+                                start = Offset(sweep - size.width * 0.45f, 0f),
+                                end = Offset(sweep + size.width * 0.45f, size.height),
+                            ),
+                        )
+                    }
+                },
+            radius = 26,
+            variant = GlassVariant.CHROME,
         ) {
             Column(
-                Modifier.fillMaxWidth().heightIn(min = 278.dp).clickable(onClickLabel = flipLabel) { flipped = !flipped }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().heightIn(min = 286.dp)
+                    .clickable(
+                        interactionSource = flipInteraction,
+                        indication = LocalIndication.current,
+                        onClickLabel = flipLabel,
+                    ) { flipped = !flipped }
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -260,28 +309,33 @@ private fun ReviewCard(
         }
     }
     AnimatedVisibility(flipped && back) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Rating.entries.forEach { rating ->
-                val dueAt = ReviewScheduler.rate(card.schedule, rating, now).dueAt
-                val (label, tint) = when (rating) {
-                    Rating.AGAIN -> tr("忘了", "Forgot") to Color(0xFFFCE8E6)
-                    Rating.HARD -> tr("模糊", "Unsure") to Color(0xFFFFF1D8)
-                    Rating.GOOD -> tr("掌握", "Got it") to Color(0xFFE3F4E9)
+                val interaction = remember { MutableInteractionSource() }
+                val (label, bg, ink) = when (rating) {
+                    Rating.AGAIN -> Triple(tr("忘了", "Forgot"), glass.dangerBg, glass.dangerInk)
+                    Rating.HARD -> Triple(tr("模糊", "Unsure"), glass.warningBg, glass.warningInk)
+                    Rating.GOOD -> Triple(tr("掌握", "Got it"), glass.positiveBg, glass.positiveInk)
                 }
                 Surface(
-                    onClick = { if (flipped) onRate(card, rating) }, enabled = !working,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(15.dp), color = tint,
+                    onClick = { if (flipped) onRate(card, rating) },
+                    enabled = !working,
+                    interactionSource = interaction,
+                    modifier = Modifier.weight(1f).liquidPress(interaction, pressedScale = 0.95f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = bg,
+                    border = BorderStroke(1.dp, ink.copy(alpha = if (glass.isDark) 0.28f else 0.16f)),
                 ) {
-                    Column(Modifier.padding(horizontal = 5.dp, vertical = 11.dp),
+                    Column(Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(label, style = MaterialTheme.typography.labelLarge)
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = ink, fontWeight = FontWeight.SemiBold)
                         val interval = when (rating) {
                             Rating.AGAIN -> tr("隔 2–3 张", "After 2–3 cards")
                             Rating.HARD -> tr("隔 5–6 张", "After 5–6 cards")
-                            Rating.GOOD -> formatInterval(dueAt - now)
+                            Rating.GOOD -> formatInterval(goodDueAt - now)
                         }
                         Text(interval, style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = ink.copy(alpha = 0.82f))
                     }
                 }
             }
@@ -317,10 +371,7 @@ internal fun LibraryPage(
     refreshProgress: Pair<Int, Int>?,
 ) {
     val colors = MaterialTheme.colorScheme
-    var search by rememberSaveable { mutableStateOf("") }
-    var searchExpanded by rememberSaveable { mutableStateOf(false) }
-    var focusSearch by remember { mutableStateOf(false) }
-    val searchFocus = remember { FocusRequester() }
+    val glass = LocalLexiGlass.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
@@ -340,20 +391,11 @@ internal fun LibraryPage(
         transitionSpec = { screenSlide(targetState, direction).using(null) },
         label = "Vocabulary management",
     ) { shownManaging ->
-        val visible = remember(cards, filter, kind, search, shownManaging, pausedOnly) {
-            val query = if (shownManaging) "" else search.trim()
+        val visible = remember(cards, filter, kind, shownManaging, pausedOnly) {
             cards.filter { card ->
-                val answer = card.result.explanation
                 (!shownManaging || !pausedOnly || card.archived) &&
                     (shownManaging || filter.language == null || card.result.langGroup == filter.language) &&
-                    (shownManaging || kind == null || card.result.subType.libraryKind == kind) &&
-                    (listOf(card.result.input.text, card.result.input.context, answer.answerEn, answer.meaningZh,
-                        answer.tag, answer.cefr, answer.frequency, answer.partOfSpeech,
-                        card.result.subType.zh, card.result.subType.en,
-                        card.result.langGroup.zh, card.result.langGroup.en,
-                         card.result.subType.libraryKind.label, card.note.orEmpty()) +
-                        answer.wordAnalysis?.englishEquivalents.orEmpty().map { it.en })
-                        .any { it.contains(query, ignoreCase = true) }
+                    (shownManaging || kind == null || card.result.subType.libraryKind == kind)
             }
         }
         val selection = remember(selectedIds) { selectedIds.toSet() }
@@ -367,7 +409,7 @@ internal fun LibraryPage(
         val header: @Composable () -> Unit = {
             Column(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -398,37 +440,18 @@ internal fun LibraryPage(
                                 contentPadding = PaddingValues(horizontal = 8.dp),
                             ) { Text(if (allVisibleSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all")) }
                         } else {
-                            val searchLabel = if (searchExpanded) tr("收起搜索", "Hide search")
-                                else tr("搜索词库", "Search library")
-                            IconButton(
-                                onClick = {
-                                    searchExpanded = !searchExpanded
-                                    if (searchExpanded) {
-                                        focusSearch = true
-                                    } else {
-                                        focusSearch = false
-                                        focus.clearFocus()
-                                        keyboard?.hide()
-                                        search = ""
-                                    }
-                                },
-                                modifier = Modifier.semantics { contentDescription = searchLabel },
-                            ) {
-                                Canvas(Modifier.size(20.dp)) {
-                                    drawLookupMark(if (searchExpanded) colors.primary else colors.onSurfaceVariant)
-                                }
-                            }
                             OutlinedButton(
                                 onClick = {
                                     focus.clearFocus()
                                     keyboard?.hide()
                                     onManage(true)
                                 },
-                                contentPadding = PaddingValues(horizontal = 12.dp),
-                                border = BorderStroke(1.dp, colors.outlineVariant),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, glass.rimTopLeft),
                                 colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = colors.surface.copy(alpha = 0.75f),
-                                    contentColor = colors.onSurfaceVariant,
+                                    containerColor = glass.cardFillTop,
+                                    contentColor = colors.onSurface,
                                 ),
                             ) { Text(tr("管理", "Manage")) }
                         }
@@ -437,21 +460,6 @@ internal fun LibraryPage(
                 if (shownManaging) {
                     LibraryOverview(cards, pausedCount)
                 } else {
-                    AnimatedVisibility(
-                        visible = searchExpanded,
-                        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-                    ) {
-                        SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
-                            clearable = true, modifier = Modifier.focusRequester(searchFocus))
-                        LaunchedEffect(focusSearch) {
-                            if (focusSearch) {
-                                searchFocus.requestFocus()
-                                keyboard?.show()
-                                focusSearch = false
-                            }
-                        }
-                    }
                     LibraryFilters(filter, {
                         filter = it
                         libraryScroll.requestScrollToItem(0)
@@ -461,7 +469,7 @@ internal fun LibraryPage(
                     })
                 }
                 if (shownManaging) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    HorizontalDivider(color = glass.divider)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(tr("已选 ${selectedCards.size} 张 · 共 ${cards.size} 张", "${selectedCards.size} selected · ${cards.size} total"),
@@ -479,11 +487,12 @@ internal fun LibraryPage(
                 }
             }
         }
+        val dockBottom = LocalDockBottomInset.current
         Column(Modifier.fillMaxSize()) {
             if (!shownManaging) header()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (shownManaging) 80.dp else 16.dp),
+                    Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (shownManaging) 88.dp else dockBottom + 20.dp),
                     state = if (shownManaging) managementScroll else libraryScroll,
                 ) {
                     if (shownManaging) item(key = "manage-header") { header() }
@@ -581,36 +590,53 @@ private fun LibraryFilters(
     filter: LibraryFilter, onFilter: (LibraryFilter) -> Unit, kind: ContentKind?, onKind: (ContentKind?) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    FrostedCard(Modifier.fillMaxWidth(), radius = 26) {
+    FrostedCard(Modifier.fillMaxWidth(), radius = 26, variant = GlassVariant.CHROME) {
         BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).selectableGroup()) {
             val gap = 4.dp
             val choices = LibraryFilter.entries
             val tabWidth = (maxWidth - gap * (choices.size - 1)) / choices.size
             val offset = animateDpAsState(
                 (tabWidth + gap) * filter.ordinal,
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                spring(dampingRatio = 0.80f, stiffness = 420f),
                 label = "Library language indicator",
             )
             Box(Modifier.matchParentSize()) {
-                Box(
-                    Modifier.offset { IntOffset(offset.value.roundToPx(), 0) }
-                        .width(tabWidth).fillMaxHeight().background(colors.primaryContainer, CircleShape),
+                LiquidGlassLens(
+                    modifier = Modifier.offset { IntOffset(offset.value.roundToPx(), 0) }
+                        .width(tabWidth).fillMaxHeight(),
+                    cornerRadius = 22.dp,
+                    activeLift = 0f,
+                    useSceneBackdrop = false,
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
                 choices.forEach { choice ->
                     val selected = choice == filter
+                    val interaction = remember { MutableInteractionSource() }
                     val textColor by animateColorAsState(
-                        if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        if (selected) colors.primary else colors.onSurfaceVariant,
                         label = "Library language text color",
                     )
                     Box(
-                        Modifier.weight(1f).heightIn(min = 42.dp).clip(CircleShape)
-                            .selectable(selected, role = Role.Tab, onClick = { onFilter(choice) })
+                        Modifier.weight(1f).heightIn(min = 42.dp)
+                            .liquidPress(interaction, pressedScale = 0.94f)
+                            .clip(CircleShape)
+                            .selectable(
+                                selected = selected,
+                                interactionSource = interaction,
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onFilter(choice) },
+                            )
                             .padding(horizontal = 4.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(tr(choice.zh, choice.en), style = MaterialTheme.typography.labelLarge, color = textColor)
+                        Text(
+                            tr(choice.zh, choice.en),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                        )
                     }
                 }
             }
@@ -623,26 +649,29 @@ private fun LibraryFilters(
 @Composable
 private fun LibraryTypeFilters(kind: ContentKind?, onKind: (ContentKind?) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
     val chipBounds = remember { mutableStateMapOf<ContentKind?, Rect>() }
     val target = chipBounds[kind]
     val indicator = if (target != null) animateRectAsState(
         target,
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        spring(dampingRatio = 0.78f, stiffness = 360f),
         label = "Library type indicator",
     ) else null
     FlowRow(
         Modifier.fillMaxWidth().selectableGroup().drawBehind {
             chipBounds.values.forEach { chip ->
                 val corner = CornerRadius(chip.height / 2f)
-                drawRoundRect(colors.surface.copy(alpha = 0.75f), chip.topLeft, chip.size, corner)
-                drawRoundRect(colors.outlineVariant, chip.topLeft, chip.size, corner, style = Stroke(1.dp.toPx()))
+                drawRoundRect(glass.cardFillTop, chip.topLeft, chip.size, corner)
+                drawRoundRect(glass.insetBorder, chip.topLeft, chip.size, corner, style = Stroke(1.dp.toPx()))
             }
             indicator?.value?.let { pill ->
-                drawRoundRect(colors.primaryContainer, pill.topLeft, pill.size, CornerRadius(pill.height / 2f))
+                val corner = CornerRadius(pill.height / 2f)
+                drawRoundRect(colors.primaryContainer, pill.topLeft, pill.size, corner)
+                drawRoundRect(glass.lensRimTop, pill.topLeft, pill.size, corner, style = Stroke(1.dp.toPx()))
             }
         },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         (listOf(null) + ContentKind.entries).forEach { type ->
             val selected = kind == type
@@ -655,11 +684,13 @@ private fun LibraryTypeFilters(kind: ContentKind?, onKind: (ContentKind?) -> Uni
                     chipBounds[type] = Rect(coordinates.positionInParent(), coordinates.size.toSize())
                 }.heightIn(min = 36.dp).clip(CircleShape)
                     .selectable(selected, role = Role.Tab, onClick = { onKind(type) })
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(type?.display() ?: tr("全部类型", "All types"),
-                    style = MaterialTheme.typography.labelLarge, color = textColor,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = textColor,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -824,16 +855,33 @@ private fun LibraryDetail(
 
 @Composable
 internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
     FilterChip(
-        selected = selected, onClick = onClick, label = { Text(label) }, shape = CircleShape,
+        selected = selected,
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.liquidPress(interaction, pressedScale = 0.96f),
+        label = { Text(label) },
+        shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+            containerColor = glass.insetFill,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-        border = BorderStroke(1.dp, if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, if (selected) glass.lensRimTop else glass.insetBorder),
     )
 }
 
 private val SavedCard.usesExpression: Boolean
-    get() = result.explanation.intent == LookupIntent.EXPRESS
+    get() = when {
+        result.explanation.intent == LookupIntent.EXPRESS -> true
+        result.langGroup == LibraryLanguage.ZH -> true
+        result.explanation.englishSentence != null -> schedule.reviews % 2 == 1
+        result.explanation.wordAnalysis != null -> {
+            val cloze = result.explanation.wordAnalysis.reviewCardSummary.expressionClozeEn
+            schedule.reviews % 2 == 1 && cloze.isNotBlank()
+        }
+        else -> false
+    }

@@ -3,7 +3,9 @@ package io.github.lovislog.lexi
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -23,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSource
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -105,18 +108,37 @@ internal class LookupService(
         }
     }
 
+    suspend fun explainStreaming(
+        input: LookupInput,
+        config: ProviderConfig,
+        onPreview: (StreamingPreview) -> Unit,
+    ): Explanation {
+        val user = AnalysisRequest(input.text, input.context.takeIf(String::isNotBlank))
+        return completeValidated(
+            config = config,
+            prompt = input.format.systemPrompt,
+            user = JsonPrimitive(lexiJson.encodeToString(user)),
+            streamingQuery = input.text,
+            onPreview = onPreview,
+        ) { input.decodeAnalysis(it) }
+    }
+
     private suspend fun <T> completeValidated(
         config: ProviderConfig,
         prompt: String,
         user: JsonElement,
+        streamingQuery: String? = null,
+        onPreview: ((StreamingPreview) -> Unit)? = null,
         validate: (String) -> T,
     ): T {
         suspend fun request(instructions: String): T {
-            val content = complete(config, instructions, user)
-            return try {
-                validate(content)
-            } catch (_: SerializationException) {
-                throw AnalysisFormatFailure("JSON")
+            val content = complete(config, instructions, user, streamingQuery, onPreview)
+            return withContext(Dispatchers.Default) {
+                try {
+                    validate(content)
+                } catch (_: SerializationException) {
+                    throw AnalysisFormatFailure("JSON")
+                }
             }
         }
         return try {
@@ -141,13 +163,19 @@ internal class LookupService(
         return completeValidated(config, visionSystemPrompt, content) { decodeVisionAnalysis(it, context) }
     }
 
-    private suspend fun complete(config: ProviderConfig, prompt: String, user: JsonElement): String {
+    private suspend fun complete(
+        config: ProviderConfig,
+        prompt: String,
+        user: JsonElement,
+        streamingQuery: String? = null,
+        onPreview: ((StreamingPreview) -> Unit)? = null,
+    ): String {
         val url = endpoint(config.baseUrl) ?: throw LookupFailure("请输入有效的 HTTPS 接口地址。", "Enter a valid HTTPS endpoint.")
         val profile = url to config.model
         var options = compatibility[profile] ?: ChatOptions(completionTokens = url.host == "api.openai.com")
         while (true) {
             try {
-                val content = requestContent(config, url, options, prompt, user)
+                val content = requestContent(config, url, options, prompt, user, streamingQuery, onPreview)
                 compatibility[profile] = options
                 return content
             } catch (failure: ProviderFailure) {
@@ -156,6 +184,8 @@ internal class LookupService(
                         options.copy(completionTokens = true)
                     options.temperature && failure.rejects("temperature") ->
                         options.copy(temperature = false)
+                    options.streaming && streamingQuery != null && failure.rejects("stream") ->
+                        options.copy(streaming = false)
                     else -> throw failure
                 }
             }
@@ -168,10 +198,13 @@ internal class LookupService(
         options: ChatOptions,
         prompt: String,
         user: JsonElement,
+        streamingQuery: String? = null,
+        onPreview: ((StreamingPreview) -> Unit)? = null,
     ): String {
         val efforts = reasoningOptions(config.baseUrl, config.model)
         val effort = config.reasoning.takeIf { it in efforts } ?: ReasoningEffort.DEFAULT
         val thinking = efforts.isNotEmpty() && effort != ReasoningEffort.OFF
+        val useStream = streamingQuery != null && onPreview != null && options.streaming
         val tokens = when {
             effort == ReasoningEffort.MAX -> 65_536
             thinking -> 32_768
@@ -186,25 +219,151 @@ internal class LookupService(
             max_completion_tokens = tokens.takeIf { options.completionTokens },
             thinking = if (effort == ReasoningEffort.OFF) Format("disabled") else null,
             reasoning_effort = effort.value.takeUnless { effort == ReasoningEffort.OFF },
+            stream = true.takeIf { useStream },
         )
-        val request = authenticated(url, config)
+        val builder = authenticated(url, config)
+        if (useStream) builder.header("Accept", "text/event-stream, application/json")
+        val request = builder
             .post(lexiJson.encodeToString(body).toRequestBody("application/json".toMediaType()))
             .build()
-        val response = if (thinking) execute(request, config.apiKey, 2 * 1024 * 1024L, reasoningClient)
-        else execute(request, config.apiKey, 256 * 1024L)
-        return decodeResponse {
-            val choice = lexiJson.decodeFromString<ChatResponse>(response).choices.firstOrNull()
-                ?: throw LookupFailure("AI 没有返回答案，可以重试。", "The model returned no answer. Try again.")
-            if (choice.finish_reason == "length") {
-                throw LookupFailure("AI 输出被截断，可以重试或换一个模型。", "The answer was cut off. Try again or select another model.")
-            }
-            val content = choice.message.content?.trim()
-            if (choice.finish_reason != null && choice.finish_reason != "stop") {
-                throw LookupFailure("AI 没有返回完整答案，可以重试。", "The model returned an incomplete answer. Try again.")
-            }
-            if (content.isNullOrEmpty()) throw AnalysisFormatFailure("JSON")
-            JsonFence.matchEntire(content)?.groupValues?.get(1) ?: content
+        val http = if (thinking) reasoningClient else client
+        val limit = if (thinking) 2 * 1024 * 1024L else 256 * 1024L
+        if (useStream) {
+            return executeStream(request, config.apiKey, limit, http, streamingQuery, onPreview)
         }
+        val response = execute(request, config.apiKey, limit, http)
+        return withContext(Dispatchers.Default) { decodeChatJson(response) }
+    }
+
+    private fun decodeChatJson(response: String): String = decodeResponse {
+        val choice = lexiJson.decodeFromString<ChatResponse>(response).choices.firstOrNull()
+            ?: throw LookupFailure("AI 没有返回答案，可以重试。", "The model returned no answer. Try again.")
+        if (choice.finish_reason == "length") {
+            throw LookupFailure("AI 输出被截断，可以重试或换一个模型。", "The answer was cut off. Try again or select another model.")
+        }
+        val content = choice.message.content?.trim()
+        if (choice.finish_reason != null && choice.finish_reason != "stop") {
+            throw LookupFailure("AI 没有返回完整答案，可以重试。", "The model returned an incomplete answer. Try again.")
+        }
+        if (content.isNullOrEmpty()) throw AnalysisFormatFailure("JSON")
+        JsonFence.matchEntire(content)?.groupValues?.get(1) ?: content
+    }
+
+    private suspend fun executeStream(
+        request: Request,
+        key: String,
+        limit: Long,
+        http: OkHttpClient,
+        query: String,
+        onPreview: (StreamingPreview) -> Unit,
+    ): String = try {
+        receiveStream(request, key, limit, http, query, onPreview)
+    } catch (_: IOException) {
+        throw LookupFailure("连接超时或网络不可用，请检查接口地址后重试。", "The network is unavailable or the request timed out. Check the endpoint and try again.")
+    }
+
+    private suspend fun receiveStream(
+        request: Request,
+        key: String,
+        limit: Long,
+        http: OkHttpClient,
+        query: String,
+        onPreview: (StreamingPreview) -> Unit,
+    ): String = suspendCancellableCoroutine { continuation ->
+        val call = http.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                continuation.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    try {
+                        val source = res.body?.source()
+                        if (!res.isSuccessful) {
+                            val error = if (source != null && !source.request(16 * 1024L + 1)) source.readUtf8() else ""
+                            throw providerFailure(res.code, error, key)
+                        }
+                        if (source == null) throw LookupFailure("AI 返回为空，可以重试。", "The model returned an empty response. Try again.")
+                        val contentType = res.header("Content-Type").orEmpty().lowercase()
+                        if (!contentType.contains("text/event-stream")) {
+                            if (source.request(limit + 1)) {
+                                throw LookupFailure("AI 返回内容过长，可以重试。", "The response was too large. Try again.")
+                            }
+                            continuation.resume(decodeChatJson(source.readUtf8()))
+                            return
+                        }
+                        val content = readSseContent(source, limit, query, onPreview)
+                        continuation.resume(content)
+                    } catch (failure: LookupFailure) {
+                        continuation.resumeWithException(failure)
+                    } catch (failure: IOException) {
+                        continuation.resumeWithException(failure)
+                    }
+                }
+            }
+        })
+    }
+
+    private fun readSseContent(
+        source: BufferedSource,
+        limit: Long,
+        query: String,
+        onPreview: (StreamingPreview) -> Unit,
+    ): String {
+        val accumulated = StringBuilder(1024)
+        var finishReason: String? = null
+        var sawThinking = false
+        var lastEmitMs = 0L
+        var totalChars = 0L
+        while (true) {
+            val line = source.readUtf8Line() ?: break
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("data:")) continue
+            val payload = trimmed.removePrefix("data:").trim()
+            if (payload == "[DONE]") break
+            totalChars += payload.length
+            if (totalChars > limit * 4) {
+                throw LookupFailure("AI 返回内容过长，可以重试。", "The response was too large. Try again.")
+            }
+            val chunk = try {
+                lexiJson.decodeFromString<StreamChunk>(payload)
+            } catch (_: SerializationException) {
+                continue
+            }
+            val choice = chunk.choices.firstOrNull() ?: continue
+            choice.finish_reason?.takeIf(String::isNotBlank)?.let { finishReason = it }
+            val delta = choice.delta
+            val reasoning = delta?.reasoning_content
+            val text = delta?.content
+            val now = System.currentTimeMillis()
+            if (!reasoning.isNullOrEmpty() && accumulated.isEmpty() && !sawThinking) {
+                sawThinking = true
+                lastEmitMs = now
+                onPreview(StreamingPreview(query = query, thinking = true))
+            }
+            if (!text.isNullOrEmpty()) {
+                accumulated.append(text)
+                if (accumulated.length > limit) {
+                    throw LookupFailure("AI 返回内容过长，可以重试。", "The response was too large. Try again.")
+                }
+                if (now - lastEmitMs >= 80L || lastEmitMs == 0L || sawThinking) {
+                    sawThinking = false
+                    lastEmitMs = now
+                    onPreview(extractStreamingPreview(accumulated.toString(), query, thinking = false))
+                }
+            }
+        }
+        if (finishReason == "length") {
+            throw LookupFailure("AI 输出被截断，可以重试或换一个模型。", "The answer was cut off. Try again or select another model.")
+        }
+        if (finishReason != null && finishReason != "stop") {
+            throw LookupFailure("AI 没有返回完整答案，可以重试。", "The model returned an incomplete answer. Try again.")
+        }
+        val content = accumulated.toString().trim()
+        if (content.isEmpty()) throw AnalysisFormatFailure("JSON")
+        return JsonFence.matchEntire(content)?.groupValues?.get(1) ?: content
     }
 
     private inline fun <T> decodeResponse(block: () -> T): T = try {
@@ -260,6 +419,7 @@ internal class LookupService(
 private data class ChatOptions(
     val completionTokens: Boolean = false,
     val temperature: Boolean = true,
+    val streaming: Boolean = true,
 )
 
 private val JsonFence = Regex("```(?:json)?\\s*([\\s\\S]*?)\\s*```", RegexOption.IGNORE_CASE)
@@ -333,6 +493,7 @@ private data class ChatRequest(
     val max_completion_tokens: Int? = null,
     val thinking: Format? = null,
     val reasoning_effort: String? = null,
+    val stream: Boolean? = null,
 )
 
 @Serializable
@@ -349,3 +510,15 @@ private data class Choice(val message: Reply, val finish_reason: String? = null)
 
 @Serializable
 private data class Reply(val content: String? = null)
+
+@Serializable
+private data class StreamChunk(val choices: List<StreamChoice> = emptyList())
+
+@Serializable
+private data class StreamChoice(val delta: StreamDelta? = null, val finish_reason: String? = null)
+
+@Serializable
+private data class StreamDelta(
+    val content: String? = null,
+    val reasoning_content: String? = null,
+)

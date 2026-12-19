@@ -24,7 +24,16 @@ internal class SearchDictionary(entries: List<SearchWord>) {
     private val byText = words.associateBy(SearchWord::text)
     private val phrasesJoined = words.filter { ' ' in it.text }.groupBy { it.text.replace(" ", "") }
     private val prefixes = TrieNode()
-    private val deletes = HashMap<String, MutableList<SearchWord>>()
+    private val deletes: Map<String, List<SearchWord>> by lazy {
+        val map = HashMap<String, MutableList<SearchWord>>(words.size * 4)
+        words.forEach { word ->
+            val prefix = word.text.take(SymSpellPrefix)
+            deletionKeys(prefix, MaxDistance).forEach { key ->
+                map.getOrPut(key, ::ArrayList).add(word)
+            }
+        }
+        map
+    }
     val basicWords: Set<String> = entries.asSequence()
         .filter { it.rank <= BasicWordRank && ' ' !in it.text }
         .mapTo(CommonIrregularForms.toMutableSet(), SearchWord::text)
@@ -35,10 +44,6 @@ internal class SearchDictionary(entries: List<SearchWord>) {
             word.text.forEach { ch ->
                 node = node.children.getOrPut(ch, ::TrieNode)
                 if (node.best.size < MaxSuggestions) node.best.add(word)
-            }
-            val prefix = word.text.take(SymSpellPrefix)
-            deletionKeys(prefix, MaxDistance).forEach { key ->
-                deletes.getOrPut(key, ::ArrayList).add(word)
             }
         }
     }

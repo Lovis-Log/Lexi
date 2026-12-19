@@ -43,7 +43,6 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     val cards by model.cards.collectAsStateWithLifecycle()
     var choosePdf by rememberSaveable { mutableStateOf(false) }
     val appearance = LocalAppearance.current
-    val secret by model.providerSecret.collectAsStateWithLifecycle()
     val keyDraft by model.providerKeyDraft.collectAsStateWithLifecycle()
     var base by rememberSaveable(config?.baseUrl) { mutableStateOf(config?.baseUrl.orEmpty()) }
     var modelId by rememberSaveable(config?.baseUrl, config?.model) { mutableStateOf(config?.model.orEmpty()) }
@@ -59,8 +58,10 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     }
     LaunchedEffect(Unit) { model.loadProvider() }
 
+    val dockBottom = LocalDockBottomInset.current
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
+        modifier.verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PageTitle(tr("设置", "Settings"), Page.SETTINGS)
@@ -68,10 +69,12 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             config?.let { saved ->
                 val draftEndpoint = endpoint(base)
                 val draftEndpointId = draftEndpoint?.toString()
-                val savedKey = secret.takeIf { draftEndpoint != null && draftEndpoint == endpoint(saved.baseUrl) }.orEmpty()
+                val sameEndpoint = draftEndpoint != null && draftEndpoint == endpoint(saved.baseUrl)
                 ProviderForm(
                     saved, form, model, base,
-                    modelId.takeIf { draftEndpointId == modelEndpoint }.orEmpty(), keyDraft ?: savedKey,
+                    modelId.takeIf { draftEndpointId == modelEndpoint }.orEmpty(),
+                    keyDraft.orEmpty(),
+                    hasSavedKey = saved.hasKey && sameEndpoint,
                     onBase = {
                         base = it
                         model.clearProviderFeedback(clearModels = true)
@@ -98,6 +101,19 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                     ReadingSize.MEDIUM to tr("中", "Medium"), ReadingSize.LARGE to tr("大", "Large")).forEach { (size, label) ->
                     ChoicePill(label, appearance.readingSize == size) {
                         model.updateAppearance { it.copy(readingSize = size) }
+                    }
+                }
+            }
+            SectionTitle(tr("主题外观", "Theme"))
+            ChoiceRow {
+                val options = listOf(
+                    ThemeMode.SYSTEM to tr("跟随系统", "System"),
+                    ThemeMode.LIGHT to tr("浅色", "Light"),
+                    ThemeMode.DARK to tr("深色", "Dark"),
+                )
+                options.forEach { (value, title) ->
+                    ChoicePill(title, appearance.themeMode == value) {
+                        model.updateAppearance { it.copy(themeMode = value) }
                     }
                 }
             }
@@ -255,16 +271,19 @@ private fun ProviderForm(
     base: String,
     model: String,
     apiKey: String,
+    hasSavedKey: Boolean,
     onBase: (String) -> Unit,
     onModel: (String) -> Unit,
 ) {
     var keyVisible by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val canAuthenticate = base.isNotBlank() && apiKey.isNotBlank()
+    val canAuthenticate = base.isNotBlank() && (apiKey.isNotBlank() || hasSavedKey)
     val draftEndpoint = endpoint(base)
-    val savedReasoning = config.reasoning.takeIf {
-        draftEndpoint == endpoint(config.baseUrl) && model == config.model
-    } ?: ReasoningEffort.DEFAULT
+    val savedReasoning = if (draftEndpoint == endpoint(config.baseUrl) && model == config.model) {
+        config.reasoning
+    } else {
+        recommendedReasoning(base, model)
+    }
     var reasoningDraft by remember(draftEndpoint, model, config.reasoning) { mutableStateOf<ReasoningEffort?>(null) }
     val reasoning = reasoningDraft ?: savedReasoning
     val efforts = reasoningOptions(base, model)
@@ -289,6 +308,9 @@ private fun ProviderForm(
         value = apiKey,
         onValueChange = app::editProviderKey,
         label = { Text("API Key") },
+        placeholder = if (hasSavedKey) ({
+            Text(tr("已安全保存（留空沿用当前密钥）", "Saved securely (leave blank to keep)"))
+        }) else null,
         trailingIcon = {
             IconButton(onClick = { keyVisible = !keyVisible }, enabled = apiKey.isNotEmpty()) {
                 Icon(
@@ -354,6 +376,11 @@ private fun ProviderForm(
                     SectionTitle(tr("思考强度", "Reasoning effort"))
                     Text(reasoning.label(), style = MaterialTheme.typography.labelLarge)
                 }
+                Text(
+                    tr("查词推荐关闭或最低思考强度，响应明显更快。", "Off or minimal reasoning gives much faster dictionary lookups."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Slider(
                     value = efforts.indexOf(reasoning).coerceAtLeast(0).toFloat(),
                     onValueChange = { reasoningDraft = efforts[it.roundToInt()] },

@@ -75,26 +75,37 @@ private val WordShape = """
   "query_type": "word | phrase | zh_term",
   "source_zh": "string | null",
   "sub_type": "string | null",
+  "word": "string",
+  "lemma": "string | null",
+  "syllables": "string | null",
+  "phonetics": { "us": "string", "uk": "string" },
+  "pos_tags": ["string"],
+  "frequency_level": "Very common | Common | Academic",
+  "cefr_level": "A1 | A2 | B1 | B2 | C1 | C2",
+  "context_adaptation_note": "string | null",
+  "definitions": [
+    { "pos": "string", "en": "string", "zh": "string", "example": { "en": "string", "zh": "string" } }
+  ],
   "english_equivalents": [
     { "en": "string", "phonetic_us": "string", "phonetic_uk": "string", "pos": "string", "usage_label_zh": "string", "nuance_zh": "string", "example": { "en": "string", "zh": "string" } }
   ],
-  "word": "string",
-  "lemma": "string | null",
+  "core_image": { "zh": "string", "en": "string" },
+  "grammar_skeleton": ["string"],
+  "context_examples": [
+    {
+      "scene": "string",
+      "en": "string",
+      "zh": "string",
+      "tts_text": "string",
+      "clickable_segments": [
+        { "text": "string", "query": "string | null", "is_phrase": "boolean" }
+      ]
+    }
+  ],
   "cultural_note_zh": "string | null",
   "tts_text": "string",
   "word_segments": [
     { "text": "string", "query": "string | null", "is_phrase": "boolean" }
-  ],
-  "syllables": "string | null",
-  "pos_tags": ["string"],
-  "frequency_level": "Very common | Common | Academic",
-  "cefr_level": "A1 | A2 | B1 | B2 | C1 | C2",
-  "phonetics": { "us": "string", "uk": "string" },
-  "context_adaptation_note": "string | null",
-  "core_image": { "zh": "string", "en": "string" },
-  "grammar_skeleton": ["string"],
-  "definitions": [
-    { "pos": "string", "en": "string", "zh": "string", "example": { "en": "string", "zh": "string" } }
   ],
   "collocations": [
     {
@@ -102,17 +113,6 @@ private val WordShape = """
       "meaning_zh": "string",
       "example_en": "string",
       "example_zh": "string",
-      "tts_text": "string",
-      "clickable_segments": [
-        { "text": "string", "query": "string | null", "is_phrase": "boolean" }
-      ]
-    }
-  ],
-  "context_examples": [
-    {
-      "scene": "string",
-      "en": "string",
-      "zh": "string",
       "tts_text": "string",
       "clickable_segments": [
         { "text": "string", "query": "string | null", "is_phrase": "boolean" }
@@ -159,10 +159,8 @@ private val TranslationShape = """
 {
   "query_type": "zh_sentence",
   "source_zh": "string",
-  "usage_note_en": "string",
-  "context_examples": [{ "en": "string", "zh": "string" }],
-  "scene_tags": ["string"],
   "context_adaptation_note": "string | null",
+  "scene_tags": ["string"],
   "primary_translation": {
     "en": "string",
     "tts_text": "string",
@@ -172,6 +170,8 @@ private val TranslationShape = """
       { "text": "string", "query": "string | null", "is_phrase": "boolean" }
     ]
   },
+  "usage_note_en": "string",
+  "context_examples": [{ "en": "string", "zh": "string" }],
   "alternative_translations": [
     {
       "tone": "string",
@@ -213,20 +213,17 @@ private val EnglishSentenceShape = """
 {
   "query_type": "en_sentence",
   "source_en": "string",
+  "context_adaptation_note": "string | null",
+  "natural_translation_zh": "string",
+  "tone_and_scene": "string",
   "typos": [{ "original": "string", "suggestion": "string", "reason": "string" }],
   "usage_note_en": "string",
+  "grammar_breakdown_zh": "string",
   "context_examples": [{ "en": "string", "zh": "string" }],
   "tts_text": "string",
   "source_segments": [
     { "text": "string", "query": "string | null", "is_phrase": "boolean" }
   ],
-  "context_adaptation_note": "string | null",
-  "natural_translation_zh": "string",
-  "tone_and_scene": "string",
-  "scene_companions": [
-    { "en": "string", "phonetic": "string", "zh": "string", "relation_zh": "string" }
-  ],
-  "grammar_breakdown_zh": "string",
   "sentence_skeletons": [
     { "pattern": "string", "meaning_zh": "string" }
   ],
@@ -236,6 +233,14 @@ private val EnglishSentenceShape = """
       "in_sentence": "string",
       "meaning_zh": "string",
       "usage_note_zh": "string"
+    }
+  ],
+  "scene_companions": [
+    {
+      "en": "string",
+      "phonetic": "string",
+      "zh": "string",
+      "relation_zh": "string"
     }
   ],
   "review_card": {

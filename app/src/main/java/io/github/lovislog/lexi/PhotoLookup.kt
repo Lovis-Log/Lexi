@@ -163,16 +163,14 @@ internal fun PhotoLookup(
                                 enabled = active && currentStage && !sending && !preparing,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
+                                    if (preparing || sending) return@Button
+                                    preparing = true
+                                    error = null
                                     val selection = crop
                                     scope.launch {
-                                        preparing = true
-                                        error = null
                                         try {
                                             val image = withContext(Dispatchers.IO) {
-                                                val region = cropBitmap(bitmap, selection)
-                                                val out = ByteArrayOutputStream()
-                                                check(region.compress(Bitmap.CompressFormat.JPEG, 90, out))
-                                                Base64.getEncoder().encodeToString(out.toByteArray())
+                                                encodeCroppedJpeg(bitmap, selection)
                                             }
                                             onVision(image)
                                         } catch (cancelled: CancellationException) {
@@ -318,7 +316,7 @@ private fun loadPhoto(resolver: ContentResolver, uri: Uri): Bitmap? {
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     val edge = maxOf(bounds.outWidth, bounds.outHeight)
-    while (edge / sample > 3072) sample *= 2
+    while (edge / sample > 2048) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
     val orientation = try {
@@ -337,7 +335,10 @@ private fun loadPhoto(resolver: ContentResolver, uri: Uri): Bitmap? {
             ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
         }
     }
-    return if (matrix.isIdentity) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (matrix.isIdentity) return bitmap
+    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    if (rotated !== bitmap) bitmap.recycle()
+    return rotated
 }
 
 private fun cropBitmap(bitmap: Bitmap, crop: Rect): Bitmap {
@@ -345,5 +346,34 @@ private fun cropBitmap(bitmap: Bitmap, crop: Rect): Bitmap {
     val top = (crop.top * bitmap.height).roundToInt().coerceIn(0, bitmap.height - 1)
     val right = (crop.right * bitmap.width).roundToInt().coerceIn(left + 1, bitmap.width)
     val bottom = (crop.bottom * bitmap.height).roundToInt().coerceIn(top + 1, bitmap.height)
-    return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+    val cropped = Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
+    val maxEdge = maxOf(cropped.width, cropped.height)
+    if (maxEdge <= 1600) return cropped
+    val scale = 1600f / maxEdge
+    val scaled = Bitmap.createScaledBitmap(
+        cropped,
+        (cropped.width * scale).roundToInt().coerceAtLeast(1),
+        (cropped.height * scale).roundToInt().coerceAtLeast(1),
+        true,
+    )
+    if (scaled !== cropped) cropped.recycle()
+    return scaled
+}
+
+private fun encodeCroppedJpeg(bitmap: Bitmap, crop: Rect): String {
+    val region = cropBitmap(bitmap, crop)
+    try {
+        var quality = 88
+        var bytes = ByteArray(0)
+        while (quality >= 52) {
+            val out = ByteArrayOutputStream()
+            check(region.compress(Bitmap.CompressFormat.JPEG, quality, out))
+            bytes = out.toByteArray()
+            if (bytes.size <= 2 * 1024 * 1024) break
+            quality -= 12
+        }
+        return Base64.getEncoder().encodeToString(bytes)
+    } finally {
+        if (region !== bitmap) region.recycle()
+    }
 }

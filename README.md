@@ -4,9 +4,9 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 
 ## 下载与安装
 
-当前版本为 **v0.2.6-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库、查询历史和复习进度。
+当前版本为 **v0.2.7-preview**，支持 Android 8.0 及以上版本。已安装上一版 GitHub 预览包的用户可以直接覆盖安装，保留本机词库、查询历史和复习进度。
 
-[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.6-preview/Lexi-v0.2.6-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.6-preview)
+[下载 APK](https://github.com/Lovis-Log/Lexi/releases/download/v0.2.7-preview/Lexi-v0.2.7-preview.apk) · [查看发布说明和 SHA-256 校验文件](https://github.com/Lovis-Log/Lexi/releases/tag/v0.2.7-preview)
 
 ### 应用内更新
 
@@ -35,6 +35,21 @@ Lexi 是一款 Android 英语词汇学习应用。它根据词句所在的语境
 ## 反馈与建议
 
 欢迎发邮件到 [aspiration653@gmail.com](mailto:aspiration653@gmail.com)。在 **设置 → 关于 Lexi** 中可复制反馈邮箱或 [GitHub 仓库地址](https://github.com/Lovis-Log/Lexi)。
+
+## 官网
+
+打开 `website/index.html` 可预览 Lexi 介绍页。页面按浏览器宽度切换电脑端和手机端。
+
+Cloudflare Pages 连接本仓库后，使用以下构建设置。
+
+| 设置 | 值 |
+| --- | --- |
+| Framework preset | None |
+| Root directory | 仓库根目录 |
+| Build command | 留空 |
+| Build output directory | website |
+
+APK 由 GitHub Releases 提供。发布新版本后，同步更新官网的版本、APK 直链和下载二维码。
 
 ## 本地构建
 

@@ -4,8 +4,10 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -54,13 +56,15 @@ internal fun RecentLookups(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 history.take(12).forEach { entry ->
+                    val glass = LocalLexiGlass.current
                     Surface(
                         onClick = { onOpen(entry.row.input) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(13.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        color = glass.insetFill,
+                        border = BorderStroke(1.dp, glass.insetBorder),
                     ) {
-                        HistoryEntryText(entry, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), titleLines = 1)
+                        HistoryEntryText(entry, Modifier.padding(horizontal = 12.dp, vertical = 9.dp), titleLines = 1)
                     }
                 }
             }
@@ -110,10 +114,11 @@ internal fun HistoryPage(
             }
             SearchField(search, { search = it }, tr("搜索历史记录", "Search history"), clearable = true)
         }
+        val dockBottom = LocalDockBottomInset.current
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             state = historyScroll,
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 15.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = if (managing) 20.dp else dockBottom + 20.dp),
         ) {
             if (visible.isEmpty()) item {
                 Text(if (history.isEmpty()) tr("暂无查询记录", "No lookup history")
@@ -261,10 +266,12 @@ internal fun DateGroupHeading(
         role = Role.Button,
         onClick = onToggle,
     )
+    val glass = LocalLexiGlass.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { heading() }
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
-            .then(interaction).padding(horizontal = 12.dp, vertical = 8.dp),
+            .background(glass.insetFill, RoundedCornerShape(12.dp))
+            .border(1.dp, glass.insetBorder, RoundedCornerShape(12.dp))
+            .then(interaction).padding(horizontal = 13.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -280,9 +287,10 @@ internal fun SearchField(
     modifier: Modifier = Modifier, enabled: Boolean = true,
 ) {
     val iconColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val glass = LocalLexiGlass.current
     OutlinedTextField(
         value, onChange, modifier = modifier.fillMaxWidth().background(
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.7f), RoundedCornerShape(50),
+            glass.cardFillTop, RoundedCornerShape(50),
         ).semantics { contentDescription = label },
         enabled = enabled,
         leadingIcon = {
@@ -300,7 +308,7 @@ internal fun SearchField(
                 }
             }
         }) else null,
-        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant),
+        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = glass.rimTopLeft),
     )
 }
 
