@@ -70,6 +70,10 @@ internal class ProviderSettings(context: Context) {
             reasoningPreference(prefs[reasoningKey]))
     }
 
+    suspend fun readSavedKeyOrNull(): String? = withContext(Dispatchers.IO) {
+        store.data.first()[secretKey]?.let(::readKey)
+    }
+
     suspend fun config(): ProviderConfig? = withContext(Dispatchers.IO) {
         val prefs = store.data.first()
         val ciphertext = prefs[secretKey] ?: return@withContext null

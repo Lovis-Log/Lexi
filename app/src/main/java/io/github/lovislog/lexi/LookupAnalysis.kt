@@ -2,6 +2,7 @@ package io.github.lovislog.lexi
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -286,7 +287,11 @@ private val EnglishSubject = Regex(
     RegexOption.IGNORE_CASE,
 )
 private val EnglishWords = Regex("\\s+")
-private val PhrasalParticles = setOf("away", "back", "by", "down", "for", "in", "into", "off", "on", "out", "over", "through", "to", "up", "with")
+private val ClauseStarter = Regex(
+    """(?:who|what|where|when|why|how|which|whose|if|unless|because|although|while|please|let's|let’s|(?:do|does|did|is|are|was|were|have|has|had|can|could|may|might|will|would|should|must)(?:n['’]t)?)""",
+    RegexOption.IGNORE_CASE,
+)
+private val PhraseWord = Regex("""[a-zA-Z]+(?:[-'’][a-zA-Z]+)*""")
 private val ChineseClause = Regex("^(?:我[们想要会能该在把被没不已今天]?|你[们想要会能在没不]?|他[们想要会能在没不]?|她[们想要会能在没不]?|请|如何|怎么|能否|可以|今天|昨天|明天).{2,}")
 
 internal enum class LookupFormat { WORD, TRANSLATION, ENGLISH_SENTENCE, MIXED }
@@ -309,7 +314,8 @@ internal val LookupInput.format: LookupFormat
         return when {
             words.size == 1 -> LookupFormat.WORD
             text.last() in ".!?" || EnglishSubject.containsMatchIn(text) -> LookupFormat.ENGLISH_SENTENCE
-            words.size == 2 && words.last().lowercase() in PhrasalParticles -> LookupFormat.WORD
+            words.size in 2..3 && words.all(PhraseWord::matches) &&
+                words.none(ClauseStarter::matches) -> LookupFormat.WORD
             else -> LookupFormat.MIXED
         }
     }
@@ -359,6 +365,17 @@ private fun LookupInput.decodeWord(
     payload: JsonObject, schema: JsonObject, data: MutableMap<String, JsonElement>, type: String,
 ): WordAnalysis {
     val word = payload.requiredText("word")
+    // Keep valid senses even when one optional example was returned in the wrong shape.
+    if ("definitions" !in data && payload["definitions"] is JsonArray) {
+        val shape = schema.getValue("definitions") as JsonArray
+        val exampleShape = (shape.single() as JsonObject).getValue("example")
+        val repaired = JsonArray((payload.getValue("definitions") as JsonArray).map { item ->
+            val example = (item as? JsonObject)?.get("example")
+            if (example != null && example.schemaIssue(exampleShape, "example") != null) JsonObject(item - "example")
+            else item
+        })
+        if (repaired.schemaIssue(shape, "definitions") == null) data["definitions"] = repaired
+    }
     val definitions = data["definitions"] as? JsonArray
     if (definitions.isNullOrEmpty()) throw AnalysisFormatFailure("definitions")
     val review = payload.optionalObject("review_card_summary", schema)
@@ -368,10 +385,6 @@ private fun LookupInput.decodeWord(
     val chinese = type == "zh_term"
     if (raw.definitions.any { !it.en.isEnglishExpression() }) throw AnalysisFormatFailure("definitions.en")
     val explicitLemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
-    if (!chinese) {
-        val missingExample = raw.definitions.indexOfFirst { it.example?.usableExample() == null }
-        if (missingExample >= 0) throw AnalysisFormatFailure("definitions[$missingExample].example")
-    }
     val candidates = raw.englishEquivalents.filter { it.en.isEnglishExpression() }
         .distinctBy { it.en.lowercase() }.take(3).map { it.copy(example = it.example?.usableExample()) }
     val equivalents = if (chinese) candidates.ifEmpty {
@@ -381,20 +394,24 @@ private fun LookupInput.decodeWord(
     if (!head.isEnglishExpression()) throw AnalysisFormatFailure(if (chinese) "english_equivalents" else "word")
     val lemma = explicitLemma ?: head.takeIf { !chinese && it.length <= 160 }
     val examples = raw.contextExamples.mapNotNull(Example::usableExample)
-    val firstExample = examples.firstOrNull()
+    val senses = raw.definitions.map { it.copy(example = it.example?.usableExample()) }
+    val targets = listOfNotNull(head, explicitLemma).distinct().joinToString("|") { Regex.escape(it) }
+    val clozePattern = Regex("(?<![\\p{L}\\p{N}])(?:$targets)(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    val reviewExamples = examples + listOfNotNull(equivalents.firstOrNull()?.example) + senses.mapNotNull(Sense::example)
+    val firstExample = reviewExamples.firstOrNull { clozePattern.containsMatchIn(it.en) } ?: reviewExamples.firstOrNull()
+    val reviewSense = senses.firstOrNull { firstExample != null && it.example == firstExample } ?: senses.first()
     val card = raw.reviewCardSummary
     val hasRecognitionExample = card.recognitionFrontExampleEn.isNotBlank() && card.recognitionFrontExampleZh.isNotBlank()
     val recognitionEn = if (hasRecognitionExample) card.recognitionFrontExampleEn else firstExample?.en.orEmpty()
     val recognitionZh = if (hasRecognitionExample) card.recognitionFrontExampleZh else firstExample?.zh.orEmpty()
     val recognitionSegments = if (hasRecognitionExample) card.recognitionExampleSegments.alignedWith(recognitionEn)
         else firstExample?.clickableSegments.orEmpty()
-    val clozeMatch = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(head)}(?![\\p{L}\\p{N}])",
-        RegexOption.IGNORE_CASE).find(recognitionEn)
+    val clozeMatch = clozePattern.find(recognitionEn)
     val hasCloze = card.hasAlignedCloze()
     return raw.copy(
         word = head, ttsText = if (head == word) raw.ttsText.ifBlank { head } else head,
         wordSegments = raw.wordSegments.alignedWith(head),
-        definitions = raw.definitions.map { it.copy(example = it.example?.usableExample()) },
+        definitions = senses,
         contextExamples = examples,
         lemma = lemma,
         culturalNoteZh = raw.culturalNoteZh?.trim()?.takeIf { it.isNotBlank() && it.length <= 600 },
@@ -413,12 +430,16 @@ private fun LookupInput.decodeWord(
         reviewCardSummary = card.copy(
             recognitionFrontExampleEn = recognitionEn, recognitionFrontExampleZh = recognitionZh,
             recognitionExampleSegments = recognitionSegments,
-            expressionFrontPromptZh = card.expressionFrontPromptZh.ifBlank { raw.definitions.first().zh },
+            expressionFrontPromptZh = card.expressionFrontPromptZh.ifBlank { if (chinese) text else reviewSense.zh },
             expressionClozeEn = if (hasCloze) card.expressionClozeEn
                 else clozeMatch?.let { recognitionEn.replaceRange(it.range, "___") }.orEmpty(),
             expressionClozeAnswerEn = if (hasCloze) card.expressionClozeAnswerEn
                 else recognitionEn.takeIf { clozeMatch != null }.orEmpty(),
-            backQuickTipZh = card.backQuickTipZh.ifBlank { raw.definitions.first().zh },
+            backQuickTipZh = card.backQuickTipZh.ifBlank {
+                equivalents.firstOrNull()?.nuanceZh.orEmpty().ifBlank {
+                    raw.chinglishWarnings.firstOrNull()?.reasonZh.orEmpty().ifBlank { reviewSense.zh }
+                }
+            },
         ),
     )
 }
@@ -442,8 +463,10 @@ private fun LookupInput.decodeChineseSentence(
         clickableSegments = draft.clickableSegments.alignedWith(english),
     )
     val review = payload.optionalObject("review_card", schema)
+    val chunks = data.reviewChunks()
     val card = TranslationReviewSummary(
-        source, review.hints("front_hints"), review.text("back_key_takeaway_zh").ifBlank { draft.explanationZh },
+        source, review.hints("front_hints").ifEmpty { chunks.reviewHints(english) },
+        review.text("back_key_takeaway_zh").ifBlank { draft.explanationZh }.ifBlank { chunks.reviewTip() },
         english, translation.ttsText, translation.clickableSegments,
     )
     data["primary_translation"] = lexiJson.encodeToJsonElement(translation)
@@ -464,10 +487,11 @@ private fun LookupInput.decodeEnglishSentence(
     val source = payload.requiredText("source_en")
     val translation = payload.requiredText("natural_translation_zh")
     val review = payload.optionalObject("review_card", schema)
+    val chunks = data.reviewChunks()
     data["review_card"] = lexiJson.encodeToJsonElement(
         EnglishSentenceReview(
-            source, translation, translation, review.hints("expression_front_hints"), source,
-            review.text("back_key_takeaway_zh").ifBlank { payload.text("grammar_breakdown_zh") },
+            source, translation, translation, review.hints("expression_front_hints").ifEmpty { chunks.reviewHints(source) }, source,
+            review.text("back_key_takeaway_zh").ifBlank { payload.text("grammar_breakdown_zh") }.ifBlank { chunks.reviewTip() },
         ),
     )
     data.remove("typos")
@@ -480,6 +504,16 @@ private fun LookupInput.decodeEnglishSentence(
         typos = payload.sentenceTypos(source),
     )
 }
+
+private fun Map<String, JsonElement>.reviewChunks() =
+    (get("key_chunks") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+
+private fun List<JsonObject>.reviewHints(answer: String) = map { it.text("chunk").trim() }
+    .filter { it.isNotBlank() && !it.equals(answer.trimEnd('.', '?', '!'), ignoreCase = true) }
+    .distinct().take(3)
+
+private fun List<JsonObject>.reviewTip() =
+    firstNotNullOfOrNull { it.text("usage_note_zh").takeIf(String::isNotBlank) }.orEmpty()
 
 private val SpellingToken = Regex("[a-zA-Z]+(?:['’\u002d][a-zA-Z]+)*")
 
@@ -600,107 +634,176 @@ internal data class StreamingPreview(
     val definitions: List<Sense> = emptyList(),
     val equivalents: List<String> = emptyList(),
     val charsReceived: Int = 0,
+    val queryType: String = "",
+    val localGloss: String = "",
+    val coreImageEn: String = "",
+    val grammarSkeleton: List<String> = emptyList(),
+    val toneAndScene: String = "",
+    val equivalentCards: List<EnglishEquivalent> = emptyList(),
+    val examples: List<Example> = emptyList(),
 ) {
+    val hasCoreContent: Boolean
+        get() = when (queryType) {
+            "zh_term" -> equivalentCards.isNotEmpty() || equivalents.isNotEmpty()
+            "zh_sentence" -> translationEn.isNotBlank()
+            "en_sentence" -> naturalTranslationZh.isNotBlank()
+            else -> headword.isNotBlank() && definitions.isNotEmpty()
+        }
+
     val hasContent: Boolean
         get() = headword.isNotBlank() || translationEn.isNotBlank() ||
-            naturalTranslationZh.isNotBlank() || definitions.isNotEmpty() || equivalents.isNotEmpty()
+            naturalTranslationZh.isNotBlank() || definitions.isNotEmpty() || equivalents.isNotEmpty() ||
+            localGloss.isNotBlank() || equivalentCards.isNotEmpty()
 }
 
-private val StreamStringField = { key: String ->
-    Regex(""""$key"\s*:\s*"((?:\\.|[^"\\])*)"""")
-}
-private val StreamWordRegex = StreamStringField("word")
-private val StreamSourceZhRegex = StreamStringField("source_zh")
-private val StreamSourceEnRegex = StreamStringField("source_en")
-private val StreamLemmaRegex = StreamStringField("lemma")
-private val StreamSyllablesRegex = StreamStringField("syllables")
-private val StreamUsRegex = StreamStringField("us")
-private val StreamUkRegex = StreamStringField("uk")
-private val StreamFrequencyRegex = StreamStringField("frequency_level")
-private val StreamCefrRegex = StreamStringField("cefr_level")
-private val StreamContextNoteRegex = StreamStringField("context_adaptation_note")
-private val StreamNaturalZhRegex = StreamStringField("natural_translation_zh")
-private val StreamToneRegex = StreamStringField("tone")
-private val StreamExplanationZhRegex = StreamStringField("explanation_zh")
-private val StreamPosTagsRegex = Regex(""""pos_tags"\s*:\s*\[([^\]]*)]""")
-private val StreamPrimaryEnRegex = Regex(""""primary_translation"\s*:\s*\{[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"""")
-private val StreamCoreImageZhRegex = Regex(""""core_image"\s*:\s*\{[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
-private val StreamDefinitionBlockRegex = Regex(""""definitions"\s*:\s*\[([\s\S]*)""")
-private val StreamEquivalentsBlockRegex = Regex(""""english_equivalents"\s*:\s*\[([\s\S]*)""")
-private val StreamSenseObjRegex = Regex("""\{[^{}]*"pos"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
-private val StreamSenseAltObjRegex = Regex("""\{[^{}]*"en"\s*:\s*"((?:\\.|[^"\\])*)"[^{}]*"zh"\s*:\s*"((?:\\.|[^"\\])*)"""")
-private val StreamEnFieldRegex = StreamStringField("en")
-private val StreamQuotedItemRegex = Regex(""""((?:\\.|[^"\\])+)"""")
+// Keep the last safe cut before a dangling comma, key, colon or scalar. A string value
+// can be shown immediately, but a key only becomes safe once its value has started.
+internal fun parsePartialJsonObject(raw: String): JsonObject? {
+    val start = raw.indexOf('{')
+    if (start < 0) return null
+    val prefix = raw.substring(0, start).trim()
+    if (prefix.isNotEmpty() && prefix != "```" && !prefix.equals("```json", ignoreCase = true)) return null
 
-private fun unescapeJsonString(raw: String): String =
-    try {
-        lexiJson.decodeFromString<String>("\"$raw\"")
-    } catch (_: Exception) {
-        raw.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+    val closers = ArrayDeque<Char>()
+    var index = start
+    var safeEnd = start
+    var closeString = false
+    var afterColon = false
+    scan@ while (index < raw.length) {
+        when (val ch = raw[index++]) {
+            '{', '[' -> {
+                if (closers.size >= 64) return null
+                closers.addLast(if (ch == '{') '}' else ']')
+                safeEnd = index
+                afterColon = false
+            }
+            '}', ']' -> {
+                if (closers.removeLastOrNull() != ch) return null
+                safeEnd = index
+                if (closers.isEmpty()) break
+            }
+            ':' -> afterColon = true
+            ',', ' ', '\t', '\n', '\r' -> Unit
+            '"' -> {
+                val value = afterColon || closers.last() == ']'
+                afterColon = false
+                while (true) {
+                    if (value) {
+                        safeEnd = index
+                        closeString = true
+                    }
+                    if (index == raw.length) break@scan
+                    when (raw[index++]) {
+                        '"' -> {
+                            if (value) safeEnd = index
+                            closeString = false
+                            break
+                        }
+                        '\\' -> {
+                            if (index == raw.length) break@scan
+                            if (raw[index++] == 'u') {
+                                if (raw.length - index < 4) break@scan
+                                index += 4
+                            }
+                        }
+                    }
+                }
+            }
+            else -> {
+                val from = index - 1
+                while (index < raw.length && raw[index] !in ",}] \t\r\n") index++
+                val token = raw.substring(from, index)
+                if (token == "null" || token == "true" || token == "false" ||
+                    token.last().isDigit() && token.toDoubleOrNull() != null) {
+                    safeEnd = index
+                } else break
+                afterColon = false
+            }
+        }
     }
+    val json = buildString {
+        append(raw, start, safeEnd)
+        if (closeString) append('"')
+        while (closers.isNotEmpty()) append(closers.removeLast())
+    }
+    return try {
+        lexiJson.parseToJsonElement(json) as? JsonObject
+    } catch (_: SerializationException) {
+        null
+    }
+}
 
-internal fun extractStreamingPreview(
-    raw: String,
-    query: String,
-    thinking: Boolean,
-): StreamingPreview {
-    if (raw.isBlank()) return StreamingPreview(query = query, thinking = thinking)
-    fun first(regex: Regex): String =
-        regex.find(raw)?.groupValues?.getOrNull(1)?.let(::unescapeJsonString)?.trim().orEmpty()
+private fun JsonObject.previewExample(): Example? {
+    val en = text("en")
+    val zh = text("zh")
+    if (en.isBlank() || zh.isBlank()) return null
+    return Example(en, zh, text("scene"), text("tts_text"))
+}
 
-    val sourceZh = first(StreamSourceZhRegex)
-    val sourceEn = first(StreamSourceEnRegex)
-    val word = first(StreamWordRegex)
-    val headword = when {
-        sourceZh.isNotBlank() && word.isNotBlank() -> sourceZh
-        sourceEn.isNotBlank() -> sourceEn
-        word.isNotBlank() -> word
-        sourceZh.isNotBlank() -> sourceZh
+internal fun extractStreamingPreview(raw: String, query: String, thinking: Boolean): StreamingPreview {
+    val root = parsePartialJsonObject(raw) ?: return StreamingPreview(query, thinking, charsReceived = raw.length)
+    fun objects(key: String) = (root[key] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+    val type = root.text("query_type").takeIf { it in lookupSchemas }.orEmpty()
+    // Some providers emit the discriminator last. Never display the English candidate as a Chinese lemma.
+    val chineseTerm = type == "zh_term" ||
+        (type.isEmpty() && query.containsHan() && ("word" in root || "english_equivalents" in root))
+    val resolvedType = when {
+        type.isNotEmpty() -> type
+        chineseTerm -> "zh_term"
+        "primary_translation" in root -> "zh_sentence"
+        "natural_translation_zh" in root -> "en_sentence"
         else -> ""
     }
-    val posTags = StreamPosTagsRegex.find(raw)?.groupValues?.getOrNull(1)?.let { inside ->
-        StreamQuotedItemRegex.findAll(inside).map { unescapeJsonString(it.groupValues[1]).trim() }
-            .filter(String::isNotBlank).take(4).toList()
-    }.orEmpty()
-    val definitions = StreamDefinitionBlockRegex.find(raw)?.groupValues?.getOrNull(1)?.let { tail ->
-        val cut = tail.indexOf("],").let { if (it >= 0) tail.substring(0, it) else tail }
-        val primary = StreamSenseObjRegex.findAll(cut).map { m ->
-            Sense(
-                pos = unescapeJsonString(m.groupValues[1]).trim(),
-                en = unescapeJsonString(m.groupValues[2]).trim(),
-                zh = unescapeJsonString(m.groupValues[3]).trim(),
-            )
-        }.filter { it.zh.isNotBlank() }.take(5).toList()
-        if (primary.isNotEmpty()) primary
-        else StreamSenseAltObjRegex.findAll(cut).map { m ->
-            Sense("", unescapeJsonString(m.groupValues[1]).trim(), unescapeJsonString(m.groupValues[2]).trim())
-        }.filter { it.zh.isNotBlank() }.take(5).toList()
-    }.orEmpty()
-    val equivalents = StreamEquivalentsBlockRegex.find(raw)?.groupValues?.getOrNull(1)?.let { tail ->
-        val cut = tail.indexOf("],").let { if (it >= 0) tail.substring(0, it) else tail }
-        StreamEnFieldRegex.findAll(cut).map { unescapeJsonString(it.groupValues[1]).trim() }
-            .filter { it.isNotBlank() && !it.containsHan() }.distinct().take(3).toList()
-    }.orEmpty()
-
+    val sourceZh = root.text("source_zh")
+    val headword = when {
+        chineseTerm -> sourceZh.ifBlank { query }
+        type == "zh_sentence" -> sourceZh
+        type == "en_sentence" -> root.text("source_en")
+        else -> root.text("word").ifBlank { root.text("source_en") }.ifBlank { sourceZh }
+    }
+    val phonetics = root["phonetics"] as? JsonObject
+    val primary = root["primary_translation"] as? JsonObject
+    val image = root["core_image"] as? JsonObject
+    val cards = objects("english_equivalents").mapNotNull { item ->
+        val en = item.text("en").trim()
+        if (en.isBlank() || en.containsHan()) return@mapNotNull null
+        EnglishEquivalent(
+            en, item.text("phonetic_us"), item.text("phonetic_uk"), item.text("pos"),
+            item.text("usage_label_zh"), item.text("nuance_zh"), (item["example"] as? JsonObject)?.previewExample(),
+        )
+    }.distinctBy { it.en.lowercase() }.take(3)
     return StreamingPreview(
         query = query,
-        thinking = thinking && raw.isBlank(),
+        thinking = thinking && root.isEmpty(),
+        queryType = resolvedType,
         headword = headword,
-        lemma = first(StreamLemmaRegex).takeUnless { it == headword }.orEmpty(),
-        syllables = first(StreamSyllablesRegex),
-        ipaUs = formatIpa(first(StreamUsRegex)),
-        ipaUk = formatIpa(first(StreamUkRegex)),
-        posTags = posTags,
-        frequency = first(StreamFrequencyRegex),
-        cefr = first(StreamCefrRegex),
-        contextNote = first(StreamContextNoteRegex),
-        translationEn = first(StreamPrimaryEnRegex),
-        translationTone = first(StreamToneRegex),
-        translationNoteZh = first(StreamExplanationZhRegex),
-        naturalTranslationZh = first(StreamNaturalZhRegex),
-        coreImageZh = first(StreamCoreImageZhRegex),
-        definitions = definitions,
-        equivalents = equivalents,
+        lemma = root.text("lemma").takeIf {
+            !chineseTerm && !query.containsHan() && it != headword && !it.containsHan()
+        }.orEmpty(),
+        syllables = root.text("syllables"),
+        ipaUs = formatIpa(phonetics?.text("us").orEmpty()),
+        ipaUk = formatIpa(phonetics?.text("uk").orEmpty()),
+        posTags = root.hints("pos_tags").take(4),
+        frequency = root.text("frequency_level"),
+        cefr = root.text("cefr_level"),
+        contextNote = root.text("context_adaptation_note"),
+        translationEn = primary?.text("en").orEmpty(),
+        translationTone = primary?.text("tone").orEmpty(),
+        translationNoteZh = primary?.text("explanation_zh").orEmpty(),
+        naturalTranslationZh = root.text("natural_translation_zh"),
+        toneAndScene = root.text("tone_and_scene"),
+        coreImageZh = image?.text("zh").orEmpty(),
+        coreImageEn = image?.text("en").orEmpty(),
+        grammarSkeleton = root.hints("grammar_skeleton"),
+        definitions = objects("definitions").mapNotNull { item ->
+            val en = item.text("en")
+            val zh = item.text("zh")
+            if (en.isBlank() || zh.isBlank()) null
+            else Sense(item.text("pos"), en, zh, (item["example"] as? JsonObject)?.previewExample())
+        }.take(5),
+        equivalentCards = cards,
+        equivalents = cards.map(EnglishEquivalent::en),
+        examples = objects("context_examples").mapNotNull(JsonObject::previewExample),
         charsReceived = raw.length,
     )
 }

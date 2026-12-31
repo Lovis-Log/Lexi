@@ -103,7 +103,7 @@ internal class LookupService(
 
     suspend fun explain(input: LookupInput, config: ProviderConfig): Explanation {
         val user = AnalysisRequest(input.text, input.context.takeIf(String::isNotBlank))
-        return completeValidated(config, input.format.systemPrompt, JsonPrimitive(lexiJson.encodeToString(user))) {
+        return completeValidated(config, input.systemPrompt, JsonPrimitive(lexiJson.encodeToString(user))) {
             input.decodeAnalysis(it)
         }
     }
@@ -116,7 +116,7 @@ internal class LookupService(
         val user = AnalysisRequest(input.text, input.context.takeIf(String::isNotBlank))
         return completeValidated(
             config = config,
-            prompt = input.format.systemPrompt,
+            prompt = input.systemPrompt,
             user = JsonPrimitive(lexiJson.encodeToString(user)),
             streamingQuery = input.text,
             onPreview = onPreview,
@@ -315,7 +315,7 @@ internal class LookupService(
         val accumulated = StringBuilder(1024)
         var finishReason: String? = null
         var sawThinking = false
-        var lastEmitMs = 0L
+        var lastPreviewNanos: Long? = null
         var totalChars = 0L
         while (true) {
             val line = source.readUtf8Line() ?: break
@@ -337,10 +337,8 @@ internal class LookupService(
             val delta = choice.delta
             val reasoning = delta?.reasoning_content
             val text = delta?.content
-            val now = System.currentTimeMillis()
             if (!reasoning.isNullOrEmpty() && accumulated.isEmpty() && !sawThinking) {
                 sawThinking = true
-                lastEmitMs = now
                 onPreview(StreamingPreview(query = query, thinking = true))
             }
             if (!text.isNullOrEmpty()) {
@@ -348,10 +346,14 @@ internal class LookupService(
                 if (accumulated.length > limit) {
                     throw LookupFailure("AI 返回内容过长，可以重试。", "The response was too large. Try again.")
                 }
-                if (now - lastEmitMs >= 80L || lastEmitMs == 0L || sawThinking) {
-                    sawThinking = false
-                    lastEmitMs = now
-                    onPreview(extractStreamingPreview(accumulated.toString(), query, thinking = false))
+                val now = System.nanoTime()
+                val previous = lastPreviewNanos
+                if (previous == null || now - previous >= 75_000_000L) {
+                    val preview = extractStreamingPreview(accumulated.toString(), query, thinking = false)
+                    if (preview.hasContent) {
+                        lastPreviewNanos = now
+                        onPreview(preview)
+                    }
                 }
             }
         }

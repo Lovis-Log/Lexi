@@ -118,12 +118,13 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
         pendingOffer = offer.copy(downloadFailed = false)
         status.value = AppUpdateState.Downloading(0)
         downloadJob?.cancel()
-        downloadJob = scope.launch {
+        var currentJob: Job? = null
+        currentJob = scope.launch {
             status.value = try {
                 val apk = runInterruptible(Dispatchers.IO) { downloadApk(offer.release) }
                 AppUpdateState.Ready(offer.release, apk)
             } catch (cancelled: CancellationException) {
-                if (status.value is AppUpdateState.Downloading) {
+                if (downloadJob === currentJob && status.value is AppUpdateState.Downloading) {
                     status.value = pendingOffer ?: AppUpdateState.Idle
                 }
                 throw cancelled
@@ -132,6 +133,7 @@ internal class AppUpdates(private val app: Context, private val scope: Coroutine
                 offer.copy(downloadFailed = true)
             }
         }
+        downloadJob = currentJob
     }
 
     fun cancelDownload() {

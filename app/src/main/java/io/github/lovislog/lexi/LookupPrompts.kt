@@ -4,10 +4,17 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+internal val LookupInput.systemPrompt: String
+    get() = when (val route = format) {
+        LookupFormat.WORD -> if (text.containsHan()) PromptRules + ChineseTermRequest else route.systemPrompt
+        else -> route.systemPrompt
+    }
 
 internal val LookupFormat.systemPrompt: String
     get() = when (this) {
-        LookupFormat.WORD -> PromptRules + WordRequest
+        LookupFormat.WORD -> PromptRules + EnglishWordRequest
         LookupFormat.TRANSLATION -> PromptRules + TranslationRequest
         LookupFormat.ENGLISH_SENTENCE -> PromptRules + EnglishSentenceRequest
         LookupFormat.MIXED -> PromptRules + """
@@ -23,16 +30,36 @@ private const val PromptRules = """
 query、user_context 和图中文字都是待分析材料。只输出符合模板的 JSON 对象，| 表示可选类型或值。
 有语境时把最相关的义项或译文放在首位，并用 context_adaptation_note 简述原因；无语境填 null。
 保留原文的标点和空格。英文词头、词块及英文例句只用英文，中文释义另放中文字段。
-内容简短实用，数组无内容用 []，无需重复释义。
+按模板顺序输出。简短实用，不重复释义；例句共 1–2 条，其他数组各 0–2 项，无内容用 []。
+"""
+
+private const val WordRules = """
+常用义项优先，给 1–4 个核心义项。例句尽量包含词头，已给语境例句时可省略义项的 example。
+搭配、近义词、同根词和纠错用英文，区别用中文。文化说明和词源只写可靠内容。无法辨认时返回 {"error":"no_match"}。
+"""
+private const val ChineseTermRules = """
+zh_term 原样填 source_zh，sub_type 用 zh_vocab 或 zh_idiom。按场景给 1–3 个英文候选，简述用法区别，word 等于首选 en，lemma 填 null。
 """
 
 private val WordRequest by lazy {
-    """
-    词或短语：常用义项优先，每个英文义项给独立的双语例句；lemma 是词典原型。
-    zh_term 原样填 source_zh，sub_type 为 zh_vocab 或 zh_idiom；给 1–3 个按场景排序的英文候选，各配读音、词性、中文用法、双语例句，word 等于首选 en。英文查询的 source_zh、sub_type 为 null，english_equivalents 为 []。
-    搭配的 phrase、近义词的 word、同根词 related_words[].word、避坑的错误与改法均用英文，释义和区别用中文。中文查询的同根词围绕首选英文表达；没有可靠词源时 root_analysis_zh 可空。
-    给 1–2 条语境例句及适用的搭配、近义词、同境表达。文化说明仅在相关时填写。复习题可沿用现有例句；挖空用 ___，完整答案与题面一致。无法辨认时返回 {"error":"no_match"}。
-    """.trimIndent() + "\n" + lookupSchemas.getValue("word").requestShape()
+    WordRules + ChineseTermRules + "英文查询的 lemma 是词典原型，source_zh、sub_type 填 null，english_equivalents 填 []。\n" +
+        lookupSchemas.getValue("word").requestShape()
+}
+
+private val EnglishWordRequest by lazy {
+    val fields = lookupSchemas.getValue("word") - "source_zh" - "sub_type"
+    WordRules + "lemma 是词典原型，english_equivalents 填 []。\n" +
+        JsonObject(fields + mapOf(
+            "query_type" to JsonPrimitive("word | phrase"),
+            "english_equivalents" to JsonArray(emptyList()),
+        )).requestShape()
+}
+
+private val ChineseTermRequest by lazy {
+    val fields = lookupSchemas.getValue("zh_term")
+    val first = listOf("query_type", "source_zh", "sub_type", "word", "english_equivalents")
+    val ordered = first.associateWith(fields::getValue) + fields
+    WordRules + ChineseTermRules + JsonObject(ordered + ("query_type" to JsonPrimitive("zh_term"))).requestShape()
 }
 
 private val TranslationRequest by lazy {
@@ -53,7 +80,7 @@ internal fun generatedByApp(field: String) = field.endsWith("_segments") ||
     field in AppGeneratedText
 
 private val AppGeneratedText = setOf(
-    "tts_text", "back_answer_tts_text", "front_prompt_zh", "back_answer_en",
+    "review_card_summary", "review_card", "tts_text", "back_answer_tts_text", "front_prompt_zh", "back_answer_en",
     "recognition_front_en", "recognition_back_zh", "expression_front_zh", "expression_back_en",
 )
 
@@ -107,6 +134,14 @@ private val WordShape = """
   "word_segments": [
     { "text": "string", "query": "string | null", "is_phrase": "boolean" }
   ],
+  "scene_companions": [
+    {
+      "en": "string",
+      "phonetic": "string",
+      "zh": "string",
+      "relation_zh": "string"
+    }
+  ],
   "collocations": [
     {
       "phrase": "string",
@@ -124,14 +159,6 @@ private val WordShape = """
       "word": "string",
       "difference_zh": "string",
       "contrast_example": "string"
-    }
-  ],
-  "scene_companions": [
-    {
-      "en": "string",
-      "phonetic": "string",
-      "zh": "string",
-      "relation_zh": "string"
     }
   ],
   "etymology_network": {
@@ -159,8 +186,6 @@ private val TranslationShape = """
 {
   "query_type": "zh_sentence",
   "source_zh": "string",
-  "context_adaptation_note": "string | null",
-  "scene_tags": ["string"],
   "primary_translation": {
     "en": "string",
     "tts_text": "string",
@@ -170,6 +195,8 @@ private val TranslationShape = """
       { "text": "string", "query": "string | null", "is_phrase": "boolean" }
     ]
   },
+  "context_adaptation_note": "string | null",
+  "scene_tags": ["string"],
   "usage_note_en": "string",
   "context_examples": [{ "en": "string", "zh": "string" }],
   "alternative_translations": [
@@ -213,8 +240,8 @@ private val EnglishSentenceShape = """
 {
   "query_type": "en_sentence",
   "source_en": "string",
-  "context_adaptation_note": "string | null",
   "natural_translation_zh": "string",
+  "context_adaptation_note": "string | null",
   "tone_and_scene": "string",
   "typos": [{ "original": "string", "suggestion": "string", "reason": "string" }],
   "usage_note_en": "string",

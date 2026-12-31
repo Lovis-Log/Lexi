@@ -103,7 +103,7 @@ private fun vocabularyHeader(cards: List<SavedCard>, date: LocalDate) = PdfBlock
         val month = date.monthValue.toString().padStart(2, '0')
         val day = date.dayOfMonth.toString().padStart(2, '0')
         line("导出日期：${date.year}年${month}月${day}日", color = Secondary, size = 9.5f, right = true)
-        line("词库范围：全部已收录词条", color = Secondary, size = 9.5f, right = true)
+        line("词库范围：所选已收录词条", color = Secondary, size = 9.5f, right = true)
     }
     place(brand, logoSize + 10f, 0f)
     place(meta, width - meta.width, maxOf(0f, brand.height - meta.height))
@@ -113,7 +113,7 @@ private fun vocabularyHeader(cards: List<SavedCard>, date: LocalDate) = PdfBlock
 
     val englishCount = cards.count { it.result.langGroup == LibraryLanguage.EN }
     val stats = listOf("词条总数" to "${cards.size} 条", "英文词库" to "$englishCount 条",
-        "中文词库" to "${cards.size - englishCount} 条", "调度引擎" to "FSRS")
+        "中文词库" to "${cards.size - englishCount} 条", "调度引擎" to "FSRS-6")
     val gap = 7f
     val boxWidth = (width - gap * (stats.size - 1)) / stats.size
     val tiles = stats.map { (label, value) ->

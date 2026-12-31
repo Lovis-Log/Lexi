@@ -43,19 +43,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextOverflow
 
 @Composable
 internal fun LookupSearchBar(
@@ -87,6 +88,7 @@ internal fun LookupSearchBar(
     val colors = MaterialTheme.colorScheme
     val queryLabel = tr("要查的词句", "Word or expression")
     val searchLabel = tr("查询", "Search")
+    val clearLabel = tr("清空输入", "Clear input")
     val optionsLabel = tr("查词选项", "Lookup options")
     val canSearch = query.isNotBlank()
     fun submit(candidate: SearchSuggestion? = null) {
@@ -127,13 +129,9 @@ internal fun LookupSearchBar(
                         interactionSource = queryInteractions,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        // Intentionally empty placeholder for pure minimalist glass capsule; TalkBack uses contentDescription.
                         decorationBox = { input ->
                             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                if (query.isEmpty()) Text(
-                                    tr("搜索单词或句子", "Search words or sentences"),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
                                 input()
                             }
                         },
@@ -142,6 +140,23 @@ internal fun LookupSearchBar(
                         Modifier.matchParentSize().clickable(onClick = onFocusQuery)
                             .semantics { contentDescription = queryLabel },
                     )
+                }
+                if (active && query.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            field = TextFieldValue("", TextRange.Zero)
+                            onQuery("")
+                            onFocusQuery()
+                        },
+                        modifier = Modifier.size(36.dp).semantics { contentDescription = clearLabel },
+                    ) {
+                        Box(
+                            Modifier.size(22.dp).background(LocalLexiGlass.current.insetFill, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CrossMark(colors.onSurfaceVariant, Modifier.size(12.dp))
+                        }
+                    }
                 }
                 Box {
                     IconButton(
@@ -160,7 +175,7 @@ internal fun LookupSearchBar(
                         expanded = menuOpen,
                         onDismissRequest = { menuOpen = false },
                         shape = RoundedCornerShape(22.dp),
-                        containerColor = LocalLexiGlass.current.sheet.copy(alpha = 1f),
+                        containerColor = LocalLexiGlass.current.sheet.copy(alpha = 0.98f),
                         tonalElevation = 0.dp,
                     ) {
                         DropdownMenuItem(
@@ -260,14 +275,14 @@ internal fun SelectionLookupForm(
                 val tint = MaterialTheme.colorScheme.onSurfaceVariant
                 Canvas(Modifier.padding(top = 3.dp).size(20.dp)) { drawLookupMark(tint) }
                 BasicTextField(
-                value = query,
-                onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
-                modifier = Modifier.weight(1f).semantics { contentDescription = queryLabel },
-                enabled = !loading,
-                minLines = 2,
-                maxLines = 5,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    value = query,
+                    onValueChange = { if (it.length <= LookupInput.MaxQueryLength || it.length < query.length) onQuery(it) },
+                    modifier = Modifier.weight(1f).semantics { contentDescription = queryLabel },
+                    enabled = !loading,
+                    minLines = 2,
+                    maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 )
             }
             AnimatedVisibility(showContext) {
@@ -280,13 +295,14 @@ internal fun SelectionLookupForm(
                         else tr("+ 补充上下文", "+ Add context"),
                     )
                 }
-                Button(
+                GlassPrimaryPillButton(
+                    label = if (loading) tr("查询中", "Looking up") else tr("查询", "Look up"),
                     enabled = !loading && query.isNotBlank(),
                     onClick = {
                         focus.clearFocus()
                         onSearch()
                     },
-                ) { Text(if (loading) tr("查询中", "Looking up") else tr("查询", "Look up")) }
+                )
             }
         }
     }
@@ -323,6 +339,8 @@ internal fun LookupResultContent(
     onSettings: () -> Unit,
     onLinkedLookup: (LookupInput) -> Unit,
     onRetry: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
+    onSaveNote: ((LookupResult, String) -> Unit)? = null,
     showIdleHint: Boolean = false,
 ) {
     when (state) {
@@ -333,16 +351,20 @@ internal fun LookupResultContent(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        LookupState.Loading -> LiquidShimmerLoadingCard()
-        is LookupState.Streaming -> StreamingLookupCard(state.preview)
-        is LookupState.Failed -> FrostedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
+        LookupState.Loading -> LiquidShimmerLoadingCard(onCancel = onCancel)
+        is LookupState.Streaming -> StreamingLookupCard(state.preview, onLinkedLookup, onCancel)
+        is LookupState.Failed -> FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.message.display(), color = MaterialTheme.colorScheme.error)
-                if (state.opensSettings) TextButton(onClick = onSettings) {
-                    Text(tr("打开 Lexi 设置", "Open Lexi Settings"))
-                }
-                if (onRetry != null) TextButton(onClick = onRetry) {
-                    Text(tr("重试", "Try again"))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.opensSettings) GlassSecondaryPillButton(
+                        label = tr("打开 Lexi 设置", "Open Settings"),
+                        onClick = onSettings,
+                    )
+                    if (onRetry != null) GlassPrimaryPillButton(
+                        label = tr("重试", "Try again"),
+                        onClick = onRetry,
+                    )
                 }
             }
         }
@@ -350,12 +372,200 @@ internal fun LookupResultContent(
             val existing = cards.firstOrNull { it.id == state.result.id }
             val canUpdate = existing != null &&
                 existing.result.explanation.analysisVersion < state.result.explanation.analysisVersion
+            var editingNote by rememberSaveable(state.result.id) { mutableStateOf(false) }
+
             LookupExplanation(
-                state.result, onLinkedLookup, saved = existing != null, working = working,
+                result = state.result,
+                onLookup = onLinkedLookup,
+                saved = existing != null,
+                working = working,
                 onSave = { if (existing == null) onSave(state.result) else onRemove(state.result) },
                 onUpdate = if (canUpdate) ({ onSave(state.result) }) else null,
             )
+
+            // Bottom personal annotation card directly on the lookup result page (notes only — favorite star stays in the header).
+            if (onSaveNote != null) {
+                LookupBottomNoteCard(
+                    note = existing?.note,
+                    working = working,
+                    onEditNote = { editingNote = true },
+                )
+                if (editingNote) {
+                    NoteEditorGlassDialog(
+                        initialNote = existing?.note,
+                        working = working,
+                        willAutoSaveToLibrary = existing == null,
+                        onSave = { text -> onSaveNote(state.result, text) },
+                        onDelete = if (existing?.note != null) ({ onSaveNote(state.result, "") }) else null,
+                        onDismiss = { editingNote = false },
+                    )
+                }
+            }
         }
+    }
+}
+
+/**
+ * Refined SF-Symbols–inspired rounded 5-pointed star icon for saving/removing a word in the library.
+ * Uses plump golden-ratio proportions with C1-continuous quadratic Bezier rounded vertices.
+ */
+@Composable
+private fun StarFavoriteButton(
+    saved: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
+    val scale by animateFloatAsState(
+        if (saved) 1.06f else 1f,
+        spring(dampingRatio = 0.45f, stiffness = 360f),
+        label = "Star favorite bounce",
+    )
+    val label = if (saved) tr("移出词库", "Remove from library") else tr("加入词库", "Save to library")
+    val starGold = if (glass.isDark) Color(0xFFFFD60A) else Color(0xFFF5A623)
+    val tint = if (saved) starGold else colors.onSurfaceVariant.copy(alpha = 0.78f)
+    val bg = if (saved) starGold.copy(alpha = if (glass.isDark) 0.16f else 0.13f) else Color.Transparent
+    Box(
+        Modifier.size(40.dp)
+            .liquidPress(interaction, pressedScale = 0.88f)
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = label,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.size((22 * scale).dp)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f + size.minDimension * 0.03f
+            val outer = size.minDimension * 0.46f
+            val inner = outer * 0.47f
+            val pts = Array(10) { i ->
+                val r = if (i % 2 == 0) outer else inner
+                val angle = Math.toRadians((i * 36.0) - 90.0)
+                Offset(
+                    cx + (r * kotlin.math.cos(angle)).toFloat(),
+                    cy + (r * kotlin.math.sin(angle)).toFloat(),
+                )
+            }
+            val star = Path()
+            for (i in 0 until 10) {
+                val prev = pts[(i + 9) % 10]
+                val curr = pts[i]
+                val next = pts[(i + 1) % 10]
+                val corner = if (i % 2 == 0) 0.26f else 0.20f
+                val start = Offset(
+                    curr.x + (prev.x - curr.x) * corner,
+                    curr.y + (prev.y - curr.y) * corner,
+                )
+                val end = Offset(
+                    curr.x + (next.x - curr.x) * corner,
+                    curr.y + (next.y - curr.y) * corner,
+                )
+                if (i == 0) star.moveTo(start.x, start.y) else star.lineTo(start.x, start.y)
+                star.quadraticTo(curr.x, curr.y, end.x, end.y)
+            }
+            star.close()
+            if (saved) {
+                drawPath(star, tint)
+            } else {
+                drawPath(
+                    star,
+                    tint,
+                    style = Stroke(width = 1.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LookupBottomNoteCard(
+    note: String?,
+    working: Boolean,
+    onEditNote: () -> Unit,
+) = LookupReading {
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
+    FrostedCard(
+        Modifier.fillMaxWidth()
+            .liquidPress(interaction, pressedScale = 0.98f)
+            .clickable(
+                enabled = !working,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onEditNote,
+            ),
+        radius = 22,
+    ) {
+        if (note.isNullOrBlank()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                NoteMark(colors.primary)
+                Text(
+                    tr("添加批注", "Add note"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                )
+            }
+        } else {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NoteMark(colors.primary)
+                    Text(
+                        tr("个人批注", "Note"),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Text(
+                        tr("编辑", "Edit"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.primary,
+                    )
+                }
+                Text(
+                    note,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteMark(color: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val u = size.width / 24f
+        val stroke = Stroke(1.8f * u, cap = StrokeCap.Round)
+        drawLine(color, Offset(15.5f, 4.5f) * u, Offset(19.5f, 8.5f) * u, stroke.width, StrokeCap.Round)
+        val path = Path().apply {
+            moveTo(4f * u, 20f * u)
+            lineTo(5.5f * u, 14.5f * u)
+            lineTo(16.5f * u, 3.5f * u)
+            lineTo(20.5f * u, 7.5f * u)
+            lineTo(9.5f * u, 18.5f * u)
+            close()
+        }
+        drawPath(path, color, style = stroke)
     }
 }
 
@@ -416,25 +626,15 @@ internal fun LookupExplanation(
                         val syllables = word?.syllables ?: answer.syllables
                         if (syllables.isNotBlank()) Text(syllables, style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurfaceVariant)
-                        word?.lemma?.let { lemma ->
+                        word?.lemma?.takeUnless { it.equals(answer.answerEn, ignoreCase = true) }?.let { lemma ->
                             ResultCaption(tr("原型", "Base form"), lemma)
                         }
                     }
                 }
-                if (onSave != null) Column(horizontalAlignment = Alignment.End) {
-                    FilledTonalButton(
-                        onClick = onSave, enabled = !working,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (saved) colors.surfaceVariant else colors.primaryContainer,
-                            contentColor = if (saved) colors.onSurfaceVariant else colors.onPrimaryContainer,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(if (saved) tr("已加入 · 点击取消", "Saved · Remove") else tr("+ 加入词库", "+ Save"),
-                            style = MaterialTheme.typography.labelMedium)
-                    }
+                if (onSave != null) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StarFavoriteButton(saved = saved, enabled = !working, onClick = onSave)
                     if (onUpdate != null) TextButton(onClick = onUpdate, enabled = !working) {
-                        Text(tr("更新词条", "Update entry"))
+                        Text(tr("更新", "Update"))
                     }
                 }
             }
@@ -476,14 +676,16 @@ internal fun LookupExplanation(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
-            val imagery = word?.let { "${it.coreImage.zh}\n${it.coreImage.en}" } ?: answer.imagery
+            val imagery = word?.let {
+                listOf(it.coreImage.zh, it.coreImage.en).filter(String::isNotBlank).joinToString("\n")
+            } ?: answer.imagery
             if (imagery.isNotBlank()) {
                 ResultCaption(
                     tr("核心意象", "Core image"), imagery,
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.56f), glass.insetFill)),
+                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.52f), glass.insetFill)),
                         )
                         .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -507,7 +709,7 @@ internal fun LookupExplanation(
                                     fontWeight = FontWeight.Bold, color = colors.primary)
                                 if (sense.pos.isNotBlank()) ResultPill(sense.pos)
                             }
-                            Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(sense.zh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                             sense.example?.let { ResultExample(it.en, it.zh, it.clickableSegments, onLookup) }
                         }
@@ -605,34 +807,42 @@ internal fun LookupExplanation(
     }
 }
 
+/**
+ * Unified zero-flash progressive streaming renderer.
+ * Mirrors the exact visual hierarchy of [LookupExplanation] per queryType (`zh_term`, `zh_sentence`,
+ * `en_sentence`, `word`/`phrase`), staying on shimmer until core structured fields arrive.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StreamingLookupCard(preview: StreamingPreview) = LookupReading {
+private fun StreamingLookupCard(
+    preview: StreamingPreview,
+    onLookup: (LookupInput) -> Unit,
+    onCancel: (() -> Unit)?,
+) = LookupReading {
+    if (!preview.hasCoreContent) {
+        LiquidShimmerLoadingCard(
+            query = preview.query,
+            localGloss = preview.localGloss,
+            thinking = preview.thinking,
+            onCancel = onCancel,
+        )
+        return@LookupReading
+    }
+
     val colors = MaterialTheme.colorScheme
     val glass = LocalLexiGlass.current
+    val isChineseTerm = preview.queryType == "zh_term"
+    val isTranslation = preview.queryType == "zh_sentence"
+    val isEnglishSentence = preview.queryType == "en_sentence"
+
     FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ResultPill(
-                    label = when {
-                        preview.thinking -> tr("模型思考中…", "Model thinking…")
-                        preview.hasContent -> tr("正在实时生成深度解析…", "Streaming full analysis…")
-                        else -> tr("正在生成语境解析…", "Generating explanation…")
-                    },
-                    background = colors.primaryContainer,
-                    ink = colors.onPrimaryContainer,
-                )
-            }
             if (preview.contextNote.isNotBlank()) {
                 ResultCaption(
                     tr("语境适配", "Context adaptation"),
                     preview.contextNote,
-                    Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                        .padding(10.dp),
+                    Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                        .padding(11.dp),
                 )
             }
             if (preview.posTags.isNotEmpty() || preview.frequency.isNotBlank() || preview.cefr.isNotBlank()) {
@@ -649,81 +859,194 @@ private fun StreamingLookupCard(preview: StreamingPreview) = LookupReading {
                     if (preview.cefr.isNotBlank()) ResultPill(preview.cefr)
                 }
             }
-            val title = preview.headword.ifBlank { preview.query }
-            if (title.isNotBlank()) {
+
+            if (isTranslation) {
+                ResultCaption(tr("中文原句", "Chinese source"), preview.headword.ifBlank { preview.query })
+                ResultSectionLabel(tr("首选译文", "Recommended translation"))
+            }
+
+            val displayHead = when {
+                isChineseTerm -> preview.headword.ifBlank { preview.query }
+                isTranslation -> preview.translationEn
+                else -> preview.headword.ifBlank { preview.query }
+            }
+            if (displayHead.isNotBlank()) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (preview.syllables.isNotBlank()) {
-                        Text(preview.syllables, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    }
-                    if (preview.lemma.isNotBlank()) {
-                        ResultCaption(tr("原型", "Base form"), preview.lemma)
+                    Text(displayHead, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    if (!isChineseTerm && !isTranslation && !isEnglishSentence) {
+                        if (preview.syllables.isNotBlank()) {
+                            Text(preview.syllables, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        }
+                        if (preview.lemma.isNotBlank() && !preview.lemma.equals(displayHead, ignoreCase = true)) {
+                            ResultCaption(tr("原型", "Base form"), preview.lemma)
+                        }
                     }
                 }
             }
-            if (preview.ipaUs.isNotBlank() || preview.ipaUk.isNotBlank()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (preview.ipaUs.isNotBlank()) PhoneticLabel(tr("美式 US", "US"), preview.ipaUs)
-                    if (preview.ipaUk.isNotBlank()) PhoneticLabel(tr("英式 UK", "UK"), preview.ipaUk)
-                }
-            }
-            if (preview.translationEn.isNotBlank()) {
-                MeaningSummary(tr("首选译文", "Recommended translation")) {
-                    SummaryMeaning(preview.translationEn)
+
+            when {
+                isTranslation -> {
                     if (preview.translationTone.isNotBlank()) ResultPill(preview.translationTone)
                     if (preview.translationNoteZh.isNotBlank()) {
-                        Text(preview.translationNoteZh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        ResultCaption(tr("为什么这样说", "Why this fits"), preview.translationNoteZh)
                     }
                 }
-            }
-            if (preview.naturalTranslationZh.isNotBlank()) {
-                MeaningSummary(tr("自然译文", "Natural translation")) {
-                    SummaryMeaning(preview.naturalTranslationZh)
+                isEnglishSentence -> {
+                    if (preview.naturalTranslationZh.isNotBlank()) {
+                        MeaningSummary(tr("自然译文", "Natural translation")) {
+                            SummaryMeaning(preview.naturalTranslationZh)
+                        }
+                    }
+                    if (preview.toneAndScene.isNotBlank()) {
+                        ResultCaption(tr("语气与场景", "Tone and situation"), preview.toneAndScene)
+                    }
                 }
-            }
-            if (preview.equivalents.isNotEmpty()) {
-                MeaningSummary(tr("英文候选", "English candidates")) {
-                    preview.equivalents.forEach { SummaryMeaning(it) }
+                isChineseTerm -> {
+                    val cards = preview.equivalentCards.ifEmpty {
+                        preview.equivalents.map { EnglishEquivalent(en = it) }
+                    }
+                    ChineseEquivalentCards(cards, onLookup)
                 }
-            }
-            if (preview.definitions.isNotEmpty()) {
-                MeaningSummary(tr("常用释义", "Common meanings")) {
-                    preview.definitions.take(3).forEach { sense ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
-                            if (sense.pos.isNotBlank()) ResultPill(sense.pos, glass.cardFillTop, colors.onSurfaceVariant)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                SummaryMeaning(sense.zh)
-                                if (sense.en.isNotBlank()) {
-                                    Text(sense.en, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                else -> {
+                    if (preview.ipaUs.isNotBlank() || preview.ipaUk.isNotBlank()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (preview.ipaUs.isNotBlank()) PhoneticLabel(tr("美式 US", "US"), preview.ipaUs)
+                            if (preview.ipaUk.isNotBlank()) PhoneticLabel(tr("英式 UK", "UK"), preview.ipaUk)
+                        }
+                    }
+                    val quickSenses = preview.definitions.filter { it.zh.isNotBlank() }.distinctBy { it.zh }.take(3)
+                    if (quickSenses.isNotEmpty()) {
+                        MeaningSummary(tr("常用释义", "Common meanings")) {
+                            quickSenses.forEach { sense ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+                                    if (sense.pos.isNotBlank()) ResultPill(sense.pos, colors.surface, colors.onSurfaceVariant)
+                                    SummaryMeaning(sense.zh, Modifier.weight(1f))
                                 }
                             }
                         }
                     }
                 }
             }
-            if (preview.coreImageZh.isNotBlank()) {
-                ResultCaption(tr("核心意象", "Core image"), preview.coreImageZh)
+
+            if (preview.grammarSkeleton.isNotEmpty()) {
+                ResultCaption(
+                    tr("语法骨架", "Grammar patterns"),
+                    preview.grammarSkeleton.joinToString("\n"),
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.insetFill)
+                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
             }
-            LinearProgressIndicator(Modifier.fillMaxWidth().clip(CircleShape))
+
+            val imagery = listOf(preview.coreImageZh, preview.coreImageEn).filter(String::isNotBlank).joinToString("\n")
+            if (imagery.isNotBlank()) {
+                ResultCaption(
+                    tr("核心意象", "Core image"),
+                    imagery,
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.52f), glass.insetFill)),
+                        )
+                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+
+            if (!isChineseTerm && !isTranslation && !isEnglishSentence && preview.definitions.isNotEmpty()) {
+                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ResultSectionLabel(tr("双语释义 · ENGLISH & 中文", "BILINGUAL DEFINITIONS · ENGLISH & 中文"))
+                    preview.definitions.forEachIndexed { index, sense ->
+                        if (index != 0) HorizontalDivider(color = glass.divider)
+                        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${index + 1}.", style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold, color = colors.primary)
+                                if (sense.pos.isNotBlank()) ResultPill(sense.pos)
+                            }
+                            if (sense.en.isNotBlank()) {
+                                Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (sense.zh.isNotBlank()) {
+                                Text(sense.zh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                            }
+                            sense.example?.let { ResultExample(it.en, it.zh, emptyList(), onLookup) }
+                        }
+                    }
+                }
+            }
+
+            if (preview.examples.isNotEmpty()) {
+                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ResultSectionLabel(tr("场景例句", "Example scenes"))
+                    preview.examples.forEach { example ->
+                        Surface(
+                            color = glass.insetFill,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, glass.insetBorder),
+                        ) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                if (example.scene.isNotBlank()) ResultSectionLabel(example.scene)
+                                ResultExample(example.en, example.zh, emptyList(), onLookup)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.primary,
+                    )
+                    Text(
+                        tr("正在补全搭配、辨析与深度解析…", "Completing collocations & deep notes…"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                if (onCancel != null) {
+                    TextButton(
+                        onClick = onCancel,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text(tr("取消", "Cancel"), style = MaterialTheme.typography.labelMedium) }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LiquidShimmerLoadingCard() {
+private fun LiquidShimmerLoadingCard(
+    query: String = "",
+    localGloss: String = "",
+    thinking: Boolean = false,
+    onCancel: (() -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
     val glass = LocalLexiGlass.current
     val transition = rememberInfiniteTransition(label = "Liquid shimmer")
     val shimmer by transition.animateFloat(
         initialValue = -0.4f,
         targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
         label = "Shimmer sweep",
     )
     val barBrush = Brush.linearGradient(
         colors = listOf(
             glass.insetFill,
-            colors.primary.copy(alpha = if (glass.isDark) 0.32f else 0.20f),
+            colors.primary.copy(alpha = if (glass.isDark) 0.30f else 0.18f),
             glass.insetFill,
         ),
         start = Offset(shimmer * 600f - 220f, 0f),
@@ -731,10 +1054,40 @@ private fun LiquidShimmerLoadingCard() {
     )
     FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ResultPill(tr("正在连接 AI 接口…", "Connecting to AI…"), colors.primaryContainer, colors.onPrimaryContainer)
-            Box(Modifier.fillMaxWidth(0.52f).height(24.dp).clip(RoundedCornerShape(10.dp)).background(barBrush))
-            Box(Modifier.fillMaxWidth(0.36f).height(16.dp).clip(CircleShape).background(barBrush))
-            Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(14.dp)).background(barBrush))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ResultPill(
+                    label = when {
+                        thinking -> tr("模型思考中…", "Model thinking…")
+                        localGloss.isNotBlank() -> tr("离线速览 · AI 语境精析中…", "Quick gloss · AI analyzing…")
+                        else -> tr("正在连接 AI 接口…", "Connecting to AI…")
+                    },
+                    background = colors.primaryContainer,
+                    ink = colors.onPrimaryContainer,
+                )
+                if (onCancel != null) {
+                    TextButton(
+                        onClick = onCancel,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    ) { Text(tr("取消", "Cancel"), style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+            if (query.isNotBlank()) {
+                Text(query, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            } else {
+                Box(Modifier.fillMaxWidth(0.52f).height(24.dp).clip(RoundedCornerShape(10.dp)).background(barBrush))
+            }
+            if (localGloss.isNotBlank()) {
+                MeaningSummary(tr("本地词典速览", "Quick local gloss")) {
+                    SummaryMeaning(localGloss)
+                }
+            } else {
+                Box(Modifier.fillMaxWidth(0.36f).height(16.dp).clip(CircleShape).background(barBrush))
+                Box(Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(14.dp)).background(barBrush))
+            }
             Box(Modifier.fillMaxWidth(0.78f).height(16.dp).clip(RoundedCornerShape(8.dp)).background(barBrush))
         }
     }
@@ -767,19 +1120,29 @@ private fun ChineseEquivalentCards(
     onLookup: (LookupInput) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
     equivalents.forEachIndexed { index, candidate ->
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = colors.primaryContainer.copy(alpha = 0.35f),
+            shape = RoundedCornerShape(16.dp),
+            color = colors.primaryContainer.copy(alpha = if (glass.isDark) 0.28f else 0.36f),
+            border = BorderStroke(0.8.dp, glass.insetBorder),
         ) {
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (index == 0) ResultSectionLabel(tr("首选表达", "Recommended expression"))
-                LinkedExpression(candidate.en, onLookup,
-                    MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, color = colors.primary))
-                val ipa = listOf("US" to candidate.phoneticUs, "UK" to candidate.phoneticUk)
-                    .mapNotNull { (accent, value) -> formatIpa(value).takeIf(String::isNotBlank)?.let { "$accent $it" } }
-                if (ipa.isNotEmpty()) Text(ipa.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                LinkedExpression(
+                    candidate.en,
+                    onLookup,
+                    MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold, color = colors.primary),
+                )
+                val us = formatIpa(candidate.phoneticUs)
+                val uk = formatIpa(candidate.phoneticUk)
+                if (us.isNotBlank() || uk.isNotBlank()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (us.isNotBlank()) PhoneticLabel(tr("美式 US", "US"), us)
+                        if (uk.isNotBlank()) PhoneticLabel(tr("英式 UK", "UK"), uk)
+                    }
+                }
                 if (candidate.pos.isNotBlank() || candidate.usageLabelZh.isNotBlank()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (candidate.pos.isNotBlank()) ResultPill(candidate.pos)
@@ -870,7 +1233,6 @@ private fun TranslationSections(translation: TranslationAnalysis, onLookup: (Loo
 }
 
 @Composable
-
 private fun ResultExample(
     en: String, note: String, segments: List<EnglishSegment>, onLookup: (LookupInput) -> Unit,
 ) {
@@ -979,12 +1341,12 @@ private fun PhoneticLabel(accent: String, ipa: String) {
     val glass = LocalLexiGlass.current
     val style = MaterialTheme.typography.labelMedium
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(11.dp),
         color = glass.insetFill,
-        border = BorderStroke(1.dp, glass.insetBorder),
+        border = BorderStroke(0.8.dp, glass.insetBorder),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(accent, style = style, fontWeight = FontWeight.SemiBold, color = colors.onSurfaceVariant)
             Text(ipa, Modifier.weight(1f, fill = false), style = style.copy(
                 fontFamily = FontFamily.Serif, fontFeatureSettings = "", letterSpacing = 0.sp,
@@ -1127,7 +1489,7 @@ internal fun FoldingRow(
 private fun MeaningSummary(label: String, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

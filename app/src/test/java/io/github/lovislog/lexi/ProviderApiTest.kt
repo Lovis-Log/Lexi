@@ -105,7 +105,7 @@ class ProviderApiTest {
         val request = server.requests.single().body
         assertTrue(request.contains("\"thinking\":{\"type\":\"disabled\"}"))
         assertTrue(request.contains("\"temperature\":0.4"))
-        assertTrue(request.contains("review_card_summary"))
+        assertFalse(request.contains("review_card"))
         assertFalse(request.contains("alternative_translations"))
         val saved = lexiJson.decodeFromString<LookupResult>(lexiJson.encodeToString(LookupResult(input, explanation)))
         assertTrue(saved.explanation.isValid())
@@ -129,14 +129,29 @@ class ProviderApiTest {
     }
 
     @Test
-    fun englishDefinitionsNeedTheirOwnBilingualExample() = runBlocking {
+    fun aMissingOptionalDefinitionExampleDoesNotCauseARepair() = runBlocking {
         val incomplete = Apple.replace(""","example":{"en":"She ate an apple.","zh":"她吃了一个苹果。"}""", "")
-        val server = ProviderFixture(200 to reply(incomplete), 200 to reply(Apple))
+        val server = ProviderFixture(200 to reply(incomplete))
         val result = savedRoundTrip(LookupResult(LookupInput("apple"), server.service.explain(LookupInput("apple"), Config)))
-        assertEquals("她吃了一个苹果。", result.explanation.senses.single().example?.zh)
+        assertNull(result.explanation.senses.single().example)
         assertEquals("apple", result.explanation.wordAnalysis?.lemma)
-        assertTrue(server.requests.last().body.contains("definitions[0].example"))
-        assertEquals(2, server.requests.size)
+        assertEquals(1, server.requests.size)
+    }
+
+    @Test
+    fun malformedOptionalExampleDoesNotDiscardAnotherSensesExample() = runBlocking {
+        val response = """{
+            "query_type":"word","word":"charge","definitions":[
+                {"pos":"v.","en":"Ask for payment.","zh":"收费","example":{"en":"They charge."}},
+                {"pos":"v.","en":"Fill a battery.","zh":"充电","example":{"en":"Charge it.","zh":"给它充电。"}}
+            ]
+        }"""
+        val server = ProviderFixture(200 to reply(response))
+        val explanation = server.service.explain(LookupInput("charge"), Config)
+        assertNull(explanation.senses.first().example)
+        assertEquals("给它充电。", explanation.senses.last().example?.zh)
+        assertEquals("充电", explanation.wordAnalysis?.reviewCardSummary?.expressionFrontPromptZh)
+        assertEquals(1, server.requests.size)
     }
 
     @Test
@@ -155,7 +170,7 @@ class ProviderApiTest {
         val answer = server.service.explain(input, ProviderConfig(DefaultBaseUrl, "compatible", Key))
         val request = server.requests.single().body
         assertTrue(request.contains("alternative_translations"))
-        assertFalse(request.contains("review_card_summary"))
+        assertFalse(request.contains("review_card"))
         val saved = lexiJson.decodeFromString<LookupResult>(lexiJson.encodeToString(LookupResult(input, answer)))
         assertTrue(saved.explanation.isValid())
         assertEquals(LookupIntent.EXPRESS, answer.intent)
@@ -170,7 +185,10 @@ class ProviderApiTest {
         val config = ProviderConfig(DefaultBaseUrl, "compatible", Key)
         assertEquals("apple", server.service.explain(LookupInput("apple 是什么意思？"), config).answerEn)
         assertEquals(LookupIntent.EXPRESS, server.service.explain(LookupInput("我稍后答复你。用 email 表达"), config).intent)
-        assertTrue(server.requests.all { it.body.contains("alternative_translations") && it.body.contains("review_card_summary") })
+        assertTrue(server.requests.all {
+            it.body.contains("alternative_translations") && it.body.contains("definitions") &&
+                it.body.contains("natural_translation_zh") && !it.body.contains("review_card")
+        })
     }
 
     @Test
@@ -427,6 +445,16 @@ class ProviderApiTest {
         assertTrue(previews.any { it.thinking })
         assertTrue(previews.any { it.headword == "apple" && it.definitions.any { s -> s.zh == "苹果" } })
         assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
+    fun firstBraceDoesNotEmitAnEmptyPreview() = runBlocking {
+        val stream = listOf("{", Apple.drop(1)).joinToString("") { "data: " + streamDelta(content = it) + "\n\n" }
+        val server = ProviderFixture(Triple(200, "text/event-stream", stream + "data: [DONE]\n\n"))
+        val previews = mutableListOf<StreamingPreview>()
+        server.service.explainStreaming(LookupInput("apple"), Config) { previews.add(it) }
+        assertTrue(previews.isNotEmpty())
+        assertTrue(previews.all { it.hasCoreContent })
     }
 
     @Test

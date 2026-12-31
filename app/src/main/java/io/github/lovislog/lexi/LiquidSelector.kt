@@ -1,6 +1,7 @@
 package io.github.lovislog.lexi
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -60,6 +62,8 @@ internal fun LiquidSelector(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     style: SelectorStyle = SelectorStyle.INLINE,
+    backdropLayer: GraphicsLayer? = null,
+    backdropOrigin: (() -> Offset)? = null,
     icon: (@Composable (Int, Color) -> Unit)? = null,
 ) {
     val count = labels.size
@@ -85,6 +89,8 @@ internal fun LiquidSelector(
                 cornerRadius = 64.dp,
                 variant = GlassVariant.CHROME,
                 useSceneBackdrop = dock,
+                customBackdrop = if (dock) null else backdropLayer,
+                customBackdropOrigin = if (dock) null else backdropOrigin,
             ) {}
         }
 
@@ -144,17 +150,20 @@ internal fun LiquidSelector(
                     val color by animateColorAsState(
                         when {
                             lookup && active -> Color.White
-                            lookup || active -> if (glass.isDark) lerp(colors.primary, Color.White, 0.17f)
-                                else lerp(colors.primary, Color.Black, 0.09f)
+                            lookup || active -> if (glass.isDark) lerp(colors.primary, Color.White, 0.14f)
+                                else lerp(colors.primary, Color.Black, 0.06f)
                             dock -> colors.onSurface
                             else -> colors.onSurfaceVariant
                         },
-                        spring(stiffness = 950f),
+                        spring(stiffness = 380f),
                         label = "Selection tint",
                     )
                     val scale by animateFloatAsState(
-                        if (pressed && !lookup) (if (dock) 1.11f else 1.055f) else 1f,
-                        spring(dampingRatio = 0.62f, stiffness = 740f),
+                        if (pressed && !lookup) (if (dock) 1.15f else 1.08f) else 1f,
+                        spring(
+                            dampingRatio = if (dock) 0.44f else 0.50f,
+                            stiffness = if (dock) 260f else 320f,
+                        ),
                         label = "Selection magnification",
                     )
                     Column(
@@ -190,9 +199,9 @@ internal fun LiquidSelector(
                             Text(
                                 label, color = color,
                                 style = if (dock) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                maxLines = if (dock) 1 else 2, overflow = TextOverflow.Ellipsis,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -208,32 +217,48 @@ private fun LookupOrb(label: String, active: Boolean, pressed: Boolean, icon: @C
     val colors = MaterialTheme.colorScheme
     val accent = if (glass.isDark) {
         when (LocalAppearance.current.accent) {
-            Accent.BLUE -> Color(0xFF0C71DE)
+            Accent.BLUE -> Color(0xFF0A74E6)
             Accent.VIOLET -> Color(0xFF7944DD)
             Accent.MINT -> Color(0xFF008479)
         }
     } else colors.primary
-    val neutral = if (glass.isDark) Color(0xFF38383D) else Color(0xFFFAFAFC)
+    val neutral = if (glass.isDark) Color(0xFF343438) else Color(0xFFFAFAFC)
     val strength by animateFloatAsState(
-        if (active) 1f else 0f, spring(0.72f, 800f), label = "Lookup highlight",
+        if (active) 1f else 0f,
+        spring(dampingRatio = 0.56f, stiffness = 300f),
+        label = "Lookup highlight",
     )
-    val width by animateFloatAsState(
-        if (pressed) 1.115f else 1f, spring(0.51f, 735f), label = "Lookup width",
+    // Keep center search orb strictly circular (isotropic X == Y scale) so the magnifying glass never looks squashed.
+    val pressScale by animateFloatAsState(
+        if (pressed) 1.10f else 1f,
+        spring(dampingRatio = 0.50f, stiffness = 240f),
+        label = "Lookup press scale",
     )
-    val height by animateFloatAsState(
-        if (pressed) 1.10f else 1f, spring(0.56f, 415f), label = "Lookup height",
-    )
+    val orbBounce = remember { Animatable(0f) }
+    var initialized by remember { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (!initialized) {
+            initialized = true
+            return@LaunchedEffect
+        }
+        if (active) {
+            orbBounce.snapTo(1f)
+            orbBounce.animateTo(0f, spring(dampingRatio = 0.44f, stiffness = 210f))
+        }
+    }
     val edge = remember(glass) {
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.8f), glass.rimMiddle, glass.rimBottomRight))
+        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.85f), glass.rimMiddle, glass.rimBottomRight))
     }
     Box(
         Modifier.requiredSize(62.dp).semantics { contentDescription = label }
             .graphicsLayer {
-                val scale = 0.915f + 0.085f * strength
-                scaleX = scale * width
-                scaleY = scale * height
+                val baseScale = 0.92f + 0.08f * strength
+                val impulse = orbBounce.value
+                val uniformScale = baseScale * pressScale * (1f + impulse * 0.07f)
+                scaleX = uniformScale
+                scaleY = uniformScale
                 shape = CircleShape
-                shadowElevation = 8.dp.toPx()
+                shadowElevation = (7f + impulse * 4.5f).dp.toPx()
                 ambientShadowColor = glass.shadow
                 spotShadowColor = glass.shadow
             }
@@ -241,19 +266,19 @@ private fun LookupOrb(label: String, active: Boolean, pressed: Boolean, icon: @C
                 val base = lerp(neutral, accent, strength.coerceIn(0f, 1f))
                 drawCircle(
                     Brush.radialGradient(
-                        colors = listOf(lerp(base, Color.White, 0.20f), base, lerp(base, Color.Black, 0.055f)),
-                        center = Offset(size.width * 0.35f, 0f),
+                        colors = listOf(lerp(base, Color.White, 0.24f), base, lerp(base, Color.Black, 0.06f)),
+                        center = Offset(size.width * 0.34f, size.height * 0.08f),
                         radius = size.height,
                     ),
                 )
-                val light = ((width - 1f) * 7.5f).coerceIn(0f, 1f)
+                val light = ((pressScale - 1f) * 8f + abs(orbBounce.value)).coerceIn(0f, 1f)
                 if (light > 0f) {
                     drawCircle(
-                        Brush.radialGradient(listOf(Color.White, Color.Transparent), center * 0.6f, size.width * 0.7f),
-                        alpha = light * 0.24f,
+                        Brush.radialGradient(listOf(Color.White, Color.Transparent), center * 0.6f, size.width * 0.72f),
+                        alpha = light * 0.30f,
                     )
                 }
-                val stroke = (0.95f + light * 0.45f).dp.toPx()
+                val stroke = (0.95f + light * 0.55f).dp.toPx()
                 drawCircle(edge, radius = (size.minDimension - stroke) / 2, style = Stroke(stroke))
             },
         contentAlignment = Alignment.Center,
@@ -266,65 +291,148 @@ private fun SelectorLens(
 ) {
     val glass = LocalLexiGlass.current
     val dock = style == SelectorStyle.DOCK
+    val section = style == SelectorStyle.SECTION
     val touch = position()
     val target = touch ?: selected.toFloat()
-    // One continuous spring for the leading edge, a slower spring for the trailing
-    // edge. Reversals inherit velocity, and a stationary finger relaxes the stretch.
+
+    // Slow, lush Apple Liquid Glass jelly physics across dock AND toggle bars:
+    // wide lead/tail separation stretches the droplet across its flight, and underdamped
+    // spring parameters give an unmistakable glossy jelly wobble on landing.
     val lead by animateFloatAsState(
-        target, spring(0.79f, if (touch != null) 2050f else 720f, 0.001f), label = "Lens centre",
+        target,
+        when {
+            dock -> spring(
+                dampingRatio = if (touch != null) 0.56f else 0.44f,
+                stiffness = if (touch != null) 700f else 135f,
+                visibilityThreshold = 0.0004f,
+            )
+            section -> spring(
+                dampingRatio = if (touch != null) 0.56f else 0.46f,
+                stiffness = if (touch != null) 540f else 78f,
+                visibilityThreshold = 0.0003f,
+            )
+            else -> spring(
+                dampingRatio = if (touch != null) 0.58f else 0.48f,
+                stiffness = if (touch != null) 600f else 92f,
+                visibilityThreshold = 0.0004f,
+            )
+        },
+        label = "Lens centre",
     )
     val tail by animateFloatAsState(
-        target, spring(0.73f, if (touch != null) 780f else 405f, 0.001f), label = "Lens trail",
+        target,
+        when {
+            dock -> spring(
+                dampingRatio = if (touch != null) 0.50f else 0.48f,
+                stiffness = if (touch != null) 220f else 62f,
+                visibilityThreshold = 0.0004f,
+            )
+            section -> spring(
+                dampingRatio = if (touch != null) 0.54f else 0.52f,
+                stiffness = if (touch != null) 180f else 36f,
+                visibilityThreshold = 0.0003f,
+            )
+            else -> spring(
+                dampingRatio = if (touch != null) 0.56f else 0.54f,
+                stiffness = if (touch != null) 210f else 44f,
+                visibilityThreshold = 0.0004f,
+            )
+        },
+        label = "Lens trail",
     )
     val lift by animateFloatAsState(
         if (touch != null) 1f else 0f,
-        spring(if (touch != null) 0.7f else 0.53f, if (touch != null) 1100f else 475f),
+        spring(
+            dampingRatio = if (touch != null) 0.46f else 0.34f,
+            stiffness = if (touch != null) 380f else 110f,
+        ),
         label = "Lens lift",
     )
+
+    val jellyImpulse = remember { Animatable(0f) }
+    var lastSelected by remember { mutableIntStateOf(selected) }
+    LaunchedEffect(selected) {
+        if (selected != lastSelected) {
+            lastSelected = selected
+            jellyImpulse.snapTo(1f)
+            jellyImpulse.animateTo(
+                0f,
+                spring(
+                    dampingRatio = if (dock) 0.28f else 0.28f,
+                    stiffness = if (dock) 118f else 92f,
+                ),
+            )
+        }
+    }
+
     val edge = remember(glass) {
         Brush.linearGradient(
-            0f to Color.White, 0.3f to glass.rimMiddle, 0.55f to glass.rimTopLeft,
-            0.72f to glass.rimMiddle, 1f to Color.White,
+            0f to Color.White,
+            0.28f to glass.rimMiddle,
+            0.55f to glass.rimTopLeft,
+            0.74f to glass.rimMiddle,
+            1f to Color.White,
         )
     }
-    val base = if (dock || glass.isDark) glass.selection else Color.White
+    // Luminous crystal glass lens sliding inside translucent Liquid Glass track.
+    val base = when {
+        dock -> glass.selection
+        section -> if (glass.isDark) Color(0x46FFFFFF) else Color(0xE8FFFFFF)
+        glass.isDark -> glass.selection
+        else -> Color(0xE8FFFFFF)
+    }
     Box(
         Modifier.fillMaxWidth(1f / count).fillMaxHeight()
             .graphicsLayer {
-                val delta = (lead - tail).coerceIn(-0.60f, 0.60f)
-                val stretch = abs(delta) * 0.44f
-                val rise = lift + abs(delta) * 0.35f
-                val x = (lead - delta * 0.22f).coerceIn(-0.028f, count - 0.972f)
+                val delta = (lead - tail).coerceIn(-1.15f, 1.15f)
+                val absDelta = abs(delta)
+                val stretch = absDelta * (if (dock) 0.72f else if (section) 0.78f else 0.64f)
+                val pulse = jellyImpulse.value
+                val rise = lift + absDelta * (if (dock) 0.68f else 0.72f) + abs(pulse) * (if (dock) 0.48f else 0.44f)
+                val x = (lead - delta * 0.28f).coerceIn(-0.055f, count - 0.945f)
                 if (dock) {
                     val distance = abs(x - count / 2)
-                    alpha = (distance * 1.75f).coerceIn(0f, 1f)
+                    alpha = (distance * 1.65f).coerceIn(0f, 1f)
                 }
                 translationX = (if (rtl) -1 else 1) * x * size.width
-                scaleX = 1f + stretch + rise * (if (dock) 0.12f else 0.066f)
-                scaleY = 1f - stretch * 0.38f + rise * (if (dock) 0.20f else 0.14f)
-                shadowElevation = ((if (dock) 0f else 1.5f) + 7f * rise.coerceAtLeast(0f)).dp.toPx()
+                val impulseX = pulse * (if (dock) 0.18f else 0.18f)
+                val impulseY = -pulse * (if (dock) 0.13f else 0.13f)
+                scaleX = (1f + stretch + impulseX + rise * (if (dock) 0.14f else 0.12f)).coerceIn(0.84f, 1.68f)
+                scaleY = (1f - stretch * 0.30f + impulseY + rise * (if (dock) 0.24f else 0.22f)).coerceIn(0.76f, 1.44f)
+                shadowElevation = ((if (dock) 0.5f else 2.5f) + 10.5f * rise.coerceAtLeast(0f)).dp.toPx()
                 shape = CircleShape
                 ambientShadowColor = glass.shadow
                 spotShadowColor = glass.shadow
             }
             .drawBehind {
-                val light = (lift + abs(lead - tail)).coerceIn(0f, 1f)
+                val motionLight = (lift + abs(lead - tail) * 1.45f + abs(jellyImpulse.value) * 0.85f).coerceIn(0f, 1f)
+                val restingRim = if (section) 0.68f else 0f
                 val corner = CornerRadius(size.minDimension / 2)
-                drawRoundRect(base, cornerRadius = corner, alpha = 1f - light * 0.46f)
-                if (light > 0f) {
-                    val focus = 0.5f + (lead - tail).coerceIn(-0.4f, 0.4f) * if (rtl) -1f else 1f
+                // Glass droplet turns clearer and more refractive while gliding, then settles frosted.
+                drawRoundRect(base, cornerRadius = corner, alpha = 1f - motionLight * (if (section) 0.56f else 0.38f))
+                val specularAlpha = maxOf(motionLight, if (section) 0.48f else 0f)
+                if (specularAlpha > 0f) {
+                    val focus = 0.5f + (lead - tail).coerceIn(-0.48f, 0.48f) * if (rtl) -1f else 1f
                     drawRoundRect(
                         Brush.radialGradient(
                             listOf(Color.White, Color.Transparent),
-                            Offset(size.width * focus, 0f), size.width * 0.78f,
+                            Offset(size.width * focus, 0f),
+                            size.width * 0.92f,
                         ),
-                        cornerRadius = corner, alpha = light * if (glass.isDark) 0.21f else 0.85f,
+                        cornerRadius = corner,
+                        alpha = specularAlpha * if (glass.isDark) 0.34f else 0.92f,
                     )
-                    val stroke = 1.dp.toPx()
+                }
+                val rimAlpha = maxOf(motionLight, restingRim)
+                if (rimAlpha > 0f) {
+                    val stroke = (1.0f + motionLight * 0.55f).dp.toPx()
                     drawRoundRect(
-                        edge, Offset(stroke / 2, stroke / 2),
+                        edge,
+                        Offset(stroke / 2, stroke / 2),
                         Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f)),
-                        corner, alpha = light, style = Stroke(stroke),
+                        corner,
+                        alpha = rimAlpha,
+                        style = Stroke(stroke),
                     )
                 }
             },

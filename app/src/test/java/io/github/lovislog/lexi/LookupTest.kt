@@ -85,6 +85,63 @@ class LookupTest {
     }
 
     @Test
+    fun shortPhrasesUseOneSchemaAndClauseStartersStayOutOfWordMode() {
+        for (phrase in listOf("ice cream", "take care of", "get away with", "in front of", "credit card")) {
+            assertEquals(phrase, LookupFormat.WORD, LookupInput(phrase).format)
+        }
+        for (sentence in listOf("They left", "I'm going", "How are you", "Please sit down", "Can we go", "Go home!")) {
+            assertNotEquals(sentence, LookupFormat.WORD, LookupInput(sentence).format)
+        }
+        assertEquals(LookupFormat.MIXED, LookupInput("apple 什么意思").format)
+    }
+
+    @Test
+    fun leanRequestsKeepTheCardOrderAndLeaveReviewFieldsToTheApp() {
+        fun shape(input: String) = lexiJson.parseToJsonElement(LookupInput(input).systemPrompt.trim().substringAfterLast('\n'))
+            as kotlinx.serialization.json.JsonObject
+        val keys = listOf(
+            "query_type", "word", "lemma", "syllables", "phonetics", "pos_tags", "frequency_level", "cefr_level",
+            "context_adaptation_note", "definitions", "english_equivalents", "core_image", "grammar_skeleton",
+            "context_examples", "cultural_note_zh", "scene_companions", "collocations", "synonyms", "etymology_network",
+            "chinglish_warnings",
+        )
+        assertEquals(keys, shape("ice cream").keys.toList())
+        assertTrue(shape("多管闲事").keys.take(5).contains("english_equivalents"))
+        for (query in listOf("apple", "多管闲事", "我想回家。", "I left.", "apple 是什么")) {
+            assertFalse(LookupInput(query).systemPrompt.contains("review_card"))
+        }
+        assertFalse(visionSystemPrompt.contains("review_card"))
+    }
+
+    @Test
+    fun reviewCardsReuseExamplesAndKeyChunksWithoutAnExtraModelResponse() {
+        val word = LookupInput("apple").decodeAnalysis("""{
+            "query_type":"word","word":"apple","definitions":[
+              {"pos":"n.","en":"A fruit.","zh":"苹果","example":{"en":"Eat an apple.","zh":"吃个苹果。"}}]
+        }""").wordAnalysis!!.reviewCardSummary
+        assertEquals("Eat an ___.", word.expressionClozeEn)
+        assertEquals("吃个苹果。", word.recognitionFrontExampleZh)
+        assertTrue(word.hasAlignedCloze())
+        val zh = LookupInput("请坐。").decodeAnalysis("""{
+            "query_type":"zh_sentence","source_zh":"请坐。",
+            "primary_translation":{"en":"Please sit down.","explanation_zh":"礼貌邀请对方坐下。"},
+            "key_chunks":[{"chunk":"sit down","meaning_zh":"坐下","usage_note_zh":"动词短语"}]
+        }""").translation!!.reviewCard
+        assertEquals("Please sit down.", zh.backAnswerEn)
+        assertEquals(listOf("sit down"), zh.frontHints)
+        assertEquals("礼貌邀请对方坐下。", zh.backKeyTakeawayZh)
+        val en = LookupInput("Please sit down.").decodeAnalysis("""{
+            "query_type":"en_sentence","source_en":"Please sit down.","natural_translation_zh":"请坐。",
+            "grammar_breakdown_zh":"祈使句","key_chunks":[
+                {"chunk":"sit down","in_sentence":"sit down","meaning_zh":"坐下","usage_note_zh":"动词短语"}]
+        }""").englishSentence!!.reviewCard
+        assertEquals("请坐。", en.expressionFrontZh)
+        assertEquals("Please sit down.", en.expressionBackEn)
+        assertEquals(listOf("sit down"), en.expressionFrontHints)
+        assertEquals("祈使句", en.backKeyTakeawayZh)
+    }
+
+    @Test
     fun revisitingALinkedResultConsumesTheInterveningTrail() {
         fun location(input: LookupInput, historyOpen: Boolean = false) = AppLocation(
             Page.LOOKUP, historyOpen, false, input.text, input.context,

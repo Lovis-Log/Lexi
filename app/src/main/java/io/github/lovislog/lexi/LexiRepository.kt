@@ -38,7 +38,7 @@ internal class LexiRepository(
     private val service: LookupService,
 ) {
     private val dao = database.lexiDao()
-    private val lookupLock = Mutex()
+    private val maintenanceLock = Mutex()
     private val decodedResults = LruCache<String, LookupResult>(512)
     private val historyMeanings = LruCache<String, String>(512)
 
@@ -93,28 +93,31 @@ internal class LexiRepository(
         val normalized = input.normalized()
         if (!normalized.isValid()) throw LookupFailure("请输入要查询的内容。查询最多 800 字，上下文最多 1600 字。", "Enter a query of up to 800 characters and context of up to 1600 characters.")
 
-        return lookupLock.withLock {
-            suspend fun remember(result: LookupResult): LookupResult {
-                dao.recordHistory(HistoryRow(result.id, normalized.text, normalized.context, System.currentTimeMillis()))
-                return result
-            }
-            cached(normalized, LookupSchemaVersion)?.let { return@withLock remember(it) }
-            val saved = dao.card(normalized.identity)?.toCardSafe()?.result?.takeIf { it.input == normalized }
-            if (saved != null) return@withLock remember(saved)
-            val legacy = dao.cachedAnyVersion(normalized.identity)
-            if (legacy != null) cachedResult(legacy, normalized)?.let { return@withLock remember(it) }
-            val config = settings.config() ?: throw LookupFailure(
-                "请先到设置填写模型名称和 API Key。", "Configure your model and API key in Settings.", opensSettings = true,
-            )
-            val explanation = if (onPreview != null) {
-                service.explainStreaming(normalized, config, onPreview)
-            } else {
-                service.explain(normalized, config)
-            }
-            val result = LookupResult(normalized, explanation)
-            cache(result)
-            remember(result)
+        val existing = cached(normalized, LookupSchemaVersion)
+            ?: dao.card(normalized.identity)?.toCardSafe()?.result?.takeIf { it.input == normalized }
+            ?: dao.cachedAnyVersion(normalized.identity)?.let { cachedResult(it, normalized) }
+        if (existing != null) {
+            dao.recordHistory(HistoryRow(existing.id, normalized.text, normalized.context, System.currentTimeMillis()))
+            return existing
         }
+        val config = settings.config() ?: throw LookupFailure(
+            "请先到设置填写模型名称和 API Key。", "Configure your model and API key in Settings.", opensSettings = true,
+        )
+        val explanation = if (onPreview != null) {
+            service.explainStreaming(normalized, config, onPreview)
+        } else {
+            service.explain(normalized, config)
+        }
+        return remember(LookupResult(normalized, explanation))
+    }
+
+    private suspend fun remember(result: LookupResult): LookupResult {
+        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
+        database.withTransaction {
+            dao.cache(CachedLookup(result.id, LookupSchemaVersion, encoded))
+            dao.recordHistory(HistoryRow(result.id, result.input.text, result.input.context, System.currentTimeMillis()))
+        }
+        return result
     }
 
     private suspend fun cached(input: LookupInput, version: Int): LookupResult? =
@@ -131,7 +134,7 @@ internal class LexiRepository(
         dao.cache(CachedLookup(result.id, LookupSchemaVersion, json))
     }
 
-    suspend fun refreshCard(id: String): Boolean = lookupLock.withLock {
+    suspend fun refreshCard(id: String): Boolean = maintenanceLock.withLock {
         val original = dao.card(id)?.toCardSafe() ?: return@withLock false
         if (original.result.explanation.analysisVersion >= LookupSchemaVersion) return@withLock false
         val input = original.result.input
@@ -153,7 +156,7 @@ internal class LexiRepository(
         }
     }
 
-    suspend fun lookupImage(base64Jpeg: String, context: String): LookupResult = lookupLock.withLock {
+    suspend fun lookupImage(base64Jpeg: String, context: String): LookupResult {
         val normalizedContext = LookupInput("", context).normalized().context
         if (normalizedContext.length > LookupInput.MaxContextLength || '\u0000' in normalizedContext) {
             throw LookupFailure("上下文过长，请精简后再试。", "Context is too long. Shorten it and try again.")
@@ -163,13 +166,7 @@ internal class LexiRepository(
         }
         val config = settings.config()
             ?: throw LookupFailure("请先在设置中保存 AI 接口配置。", "Save an AI endpoint configuration in Settings.", opensSettings = true)
-        val result = service.explainImage(base64Jpeg, normalizedContext, config)
-        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
-        database.withTransaction {
-            dao.cache(CachedLookup(result.id, LookupSchemaVersion, encoded))
-            dao.recordHistory(HistoryRow(result.id, result.input.text, result.input.context, System.currentTimeMillis()))
-        }
-        result
+        return remember(service.explainImage(base64Jpeg, normalizedContext, config))
     }
 
     suspend fun save(result: LookupResult): Boolean {
@@ -187,6 +184,19 @@ internal class LexiRepository(
             val now = System.currentTimeMillis()
             dao.add(SavedCard(result, now, ReviewState(dueAt = now)).toRow(encoded))
             false
+        }
+    }
+
+    /** Returns true only when this transaction added a new library card. */
+    suspend fun saveWithNote(result: LookupResult, note: String): Boolean {
+        require(note.length <= MaxCardNoteLength)
+        val trimmed = note.trim().takeIf(String::isNotEmpty)
+        val encoded = withContext(Dispatchers.Default) { lexiJson.encodeToString(result) }
+        return database.withTransaction {
+            if (dao.updateNote(result.id, trimmed) > 0) return@withTransaction false
+            val now = System.currentTimeMillis()
+            val card = SavedCard(result, now, ReviewState(dueAt = now), note = trimmed)
+            dao.add(card.toRow(encoded)) != -1L
         }
     }
 
@@ -266,7 +276,7 @@ internal class LexiRepository(
         if (backup.cards.any { !it.isValid() } || backup.cards.distinctBy(SavedCard::id).size != backup.cards.size) {
             throw LookupFailure("备份含有无效或重复卡片，未导入。", "The backup contains invalid or duplicate cards.")
         }
-        lookupLock.withLock {
+        maintenanceLock.withLock {
             database.withTransaction {
                 var added = 0
                 var updated = 0

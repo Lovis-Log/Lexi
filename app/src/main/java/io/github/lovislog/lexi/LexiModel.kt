@@ -12,9 +12,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -48,7 +51,11 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     private val repository = application.repository
     val appearance = application.appearance.state
     fun updateAppearance(transform: (Appearance) -> Appearance) = application.appearance.update(transform)
+    private val lookupTasks = application.lookupTaskManager
+    val activeLookups: StateFlow<List<ActiveLookupSummary>> = lookupTasks.activeLookups
+    val backgroundCompleted: SharedFlow<LookupResult> = lookupTasks.completedInBackground
     private var lookupJob: Job? = null
+    private var currentLookupId: String? = null
     private val mutableReviewSession = MutableStateFlow(ReviewSession())
     val reviewSession = mutableReviewSession.asStateFlow()
 
@@ -75,12 +82,31 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     val history = repository.history.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val personalSearch = combine(history, cards, ::searchPersonalEntries).flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // Exact hits only. Never initialize the dictionary's fuzzy index on the UI thread.
+    @Volatile private var localGlosses: Map<String, String> = emptyMap()
     private val searchDictionary = viewModelScope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
-        try {
-            SearchDictionary.read(application.assets.open("search-lexicon.tsv").bufferedReader())
+        val enWords = try {
+            application.assets.open("search-lexicon.tsv").bufferedReader().use(SearchDictionary::readWords)
         } catch (_: IOException) {
-            SearchDictionary(emptyList())
+            emptyList()
         }
+        val zhWords = try {
+            application.assets.open("search-lexicon-zh.tsv").bufferedReader().use(SearchDictionary::readWords)
+        } catch (_: IOException) {
+            emptyList()
+        }
+        val glossMap = HashMap<String, String>(enWords.size + zhWords.size)
+        enWords.forEach { if (it.gloss.isNotBlank()) glossMap[it.text] = it.gloss }
+        zhWords.forEach { if (it.gloss.isNotBlank()) glossMap[it.text] = it.gloss }
+        localGlosses = glossMap
+        SearchDictionary(enWords, zhWords)
+    }
+
+    private fun localGloss(input: LookupInput): String {
+        val key = input.text.searchKey()
+        searchDictionary.start()
+        return personalSearch.value.firstOrNull { it.key == key && it.gloss.isNotBlank() }?.gloss
+            ?: localGlosses[key].orEmpty()
     }
 
     suspend fun basicExampleWords(): Set<String> = searchDictionary.await().basicWords
@@ -95,6 +121,8 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableProvider.value = settings.info()
     }
 
+    suspend fun loadSavedApiKey(): String? = settings.readSavedKeyOrNull()
+
     fun editProviderKey(value: String) {
         mutableProviderKeyDraft.value = value
         clearProviderFeedback(clearModels = true)
@@ -104,11 +132,19 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         mutableProviderForm.value = mutableProviderForm.value.copy(showPicker = visible)
     }
 
-    fun search(text: String, context: String) = performLookup {
-        val input = LookupInput(text, context)
-        LookupState.Ready(repository.lookupStreaming(input) { preview ->
-            mutableLookup.value = LookupState.Streaming(preview)
-        })
+    fun search(text: String, context: String) = attachLookup(LookupInput(text, context))
+
+    fun attachLookup(input: LookupInput) = performLookup { observeLookup(input) }
+
+    private suspend fun observeLookup(input: LookupInput): LookupState {
+        currentLookupId = input.identity
+        val state = lookupTasks.startOrAttach(input, localGloss(input))
+        val terminal = state.first {
+            mutableLookup.value = it
+            it !is LookupState.Streaming && it != LookupState.Loading
+        }
+        currentLookupId = null
+        return terminal
     }
 
     fun searchFromHome(input: LookupInput) = performLookup {
@@ -124,10 +160,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         if (hint != null && !hint.automatic) {
             LookupState.ChooseSpelling
         } else {
-            val target = hint?.corrected ?: input
-            LookupState.Ready(repository.lookupStreaming(target) { preview ->
-                mutableLookup.value = LookupState.Streaming(preview)
-            })
+            observeLookup(hint?.corrected ?: input)
         }
     }
 
@@ -136,22 +169,43 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun performLookup(request: suspend () -> LookupState) {
-        lookupJob?.cancel()
+        detachLookup()
         mutableSpelling.value = null
         mutableLookup.value = LookupState.Loading
         lookupJob = viewModelScope.launch {
             mutableLookup.value = try {
                 request()
             } catch (failure: Exception) {
-                LookupState.Failed(explain(failure), (failure as? LookupFailure)?.opensSettings == true)
+                LookupState.Failed(failure.localizedFailure(), (failure as? LookupFailure)?.opensSettings == true)
             }
         }
+    }
+
+    fun detachLookup() {
+        lookupJob?.cancel()
+        lookupJob = null
+        currentLookupId = null
+    }
+
+    fun cancelLookup(id: String) {
+        lookupTasks.cancel(id)
+        if (id == currentLookupId) clearLookup()
+    }
+
+    fun cancelCurrentLookup() {
+        currentLookupId?.let(lookupTasks::cancel)
+        clearLookup()
+    }
+
+    fun cancelAllLookups() {
+        lookupTasks.cancelAll()
+        if (lookupJob?.isActive == true) clearLookup()
     }
 
     fun clearLookup() = restoreLookup(LookupState.Idle)
 
     fun restoreLookup(state: LookupState, spelling: SearchSpelling? = null) {
-        lookupJob?.cancel()
+        detachLookup()
         mutableSpelling.value = spelling
         mutableLookup.value = state.takeUnless { it is LookupState.Loading || it is LookupState.Streaming } ?: LookupState.Idle
     }
@@ -160,6 +214,15 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         val updated = repository.save(result)
         mutableNotice.value = if (updated) LocalizedText("已更新词条解析", "Entry updated")
         else LocalizedText("已加入词库", "Added to library")
+    }
+
+    fun saveWithNote(result: LookupResult, note: String) = action {
+        val added = repository.saveWithNote(result, note)
+        mutableNotice.value = when {
+            note.isBlank() -> LocalizedText("已删除备注", "Note deleted")
+            added -> LocalizedText("已保存批注并加入词库", "Note saved and added to library")
+            else -> LocalizedText("已保存批注", "Note saved")
+        }
     }
 
     fun removeSaved(result: LookupResult) = action {
@@ -274,7 +337,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
             try {
                 block()
             } catch (failure: Exception) {
-                reportProvider(explain(failure), isError = true)
+                reportProvider(failure.localizedFailure(), isError = true)
             } finally {
                 mutableProviderForm.value = mutableProviderForm.value.copy(busy = false)
             }
@@ -331,16 +394,16 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
             try {
                 block()
             } catch (failure: Exception) {
-                mutableNotice.value = explain(failure)
+                mutableNotice.value = failure.localizedFailure()
             } finally {
                 mutableWorking.value = false
             }
         }
     }
+}
 
-    private fun explain(failure: Exception): LocalizedText = when (failure) {
-        is CancellationException -> throw failure
-        is LookupFailure -> LocalizedText(failure.message ?: "操作未完成，请重试。", failure.english)
-        else -> LocalizedText("操作未完成，请重试。", "The operation could not be completed. Please try again.")
-    }
+internal fun Exception.localizedFailure(): LocalizedText = when (this) {
+    is CancellationException -> throw this
+    is LookupFailure -> LocalizedText(message ?: "操作未完成，请重试。", english)
+    else -> LocalizedText("操作未完成，请重试。", "The operation could not be completed. Please try again.")
 }

@@ -11,7 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
@@ -21,18 +20,17 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -52,8 +50,85 @@ private val PhotoCropSaver = listSaver<Rect, Float>(
     restore = { Rect(it[0], it[1], it[2], it[3]) },
 )
 
+/**
+ * Sleek Apple Liquid Glass modal popup to choose Camera or Photo Library directly over Lookup,
+ * entering full-screen crop ONLY after an image is actually captured or picked.
+ */
+@Composable
+internal fun PhotoSourcePickerDialog(
+    onDismiss: () -> Unit,
+    onImageSelected: (uri: Uri, tempCameraPath: String?) -> Unit,
+) {
+    val context = LocalContext.current
+    var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    var launchError by remember { mutableStateOf<LocalizedText?>(null) }
+
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        val path = pendingPhoto
+        pendingPhoto = null
+        if (saved && path != null) {
+            onImageSelected(photoUri(context, File(path)), path)
+        } else {
+            path?.let { File(it).delete() }
+        }
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            onImageSelected(uri, null)
+        }
+    }
+
+    LexiGlassDialog(
+        title = tr("照片查词", "Photo lookup"),
+        subtitle = tr("拍照或从相册选图后框选文字，发送给已配置的 AI 模型识图。", "Take or choose a photo, crop the text, and analyze with your AI model."),
+        onDismiss = {
+            pendingPhoto?.let { File(it).delete() }
+            pendingPhoto = null
+            onDismiss()
+        },
+        content = {
+            launchError?.let {
+                Text(it.display(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+            GlassActionOptionRow(
+                title = tr("拍照识字", "Take photo"),
+                subtitle = tr("打开相机拍摄书页或屏幕文字", "Capture pages or screens"),
+                icon = { CameraMark(MaterialTheme.colorScheme.onPrimaryContainer) },
+                onClick = {
+                    try {
+                        val folder = File(context.cacheDir, "lookup-camera").apply { mkdirs() }
+                        val file = File.createTempFile("capture-", ".jpg", folder)
+                        pendingPhoto = file.path
+                        camera.launch(photoUri(context, file))
+                    } catch (_: Exception) {
+                        pendingPhoto?.let { File(it).delete() }
+                        pendingPhoto = null
+                        launchError = LocalizedText(
+                            "无法打开相机，可以改用相册。",
+                            "Could not open the camera. You can use your photo library.",
+                        )
+                    }
+                },
+            )
+            GlassActionOptionRow(
+                title = tr("从相册选择", "Choose from album"),
+                subtitle = tr("从系统相册挑选图片框选查词", "Pick an image to crop"),
+                icon = { GalleryMark(MaterialTheme.colorScheme.onPrimaryContainer) },
+                onClick = {
+                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+            )
+        },
+        actions = { close ->
+            GlassSecondaryPillButton(tr("取消", "Cancel"), onClick = close, modifier = Modifier.fillMaxWidth())
+        },
+    )
+}
+
 @Composable
 internal fun PhotoLookup(
+    selectedUri: Uri,
+    cameraFilePath: String?,
     active: Boolean,
     sending: Boolean,
     completed: Boolean,
@@ -66,9 +141,6 @@ internal fun PhotoLookup(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selectedUri by rememberSaveable { mutableStateOf<Uri?>(null) }
-    var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraFile by rememberSaveable { mutableStateOf<String?>(null) }
     var photo by remember(selectedUri) { mutableStateOf<Bitmap?>(null) }
     var preparing by remember { mutableStateOf(false) }
     var error by remember(selectedUri) { mutableStateOf<LocalizedText?>(null) }
@@ -76,18 +148,8 @@ internal fun PhotoLookup(
         mutableStateOf(Rect(0.12f, 0.22f, 0.88f, 0.78f))
     }
 
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val path = pendingPhoto
-        pendingPhoto = null
-        if (saved && path != null) {
-            cameraFile = path
-            selectedUri = photoUri(context, File(path))
-        } else {
-            path?.let { File(it).delete() }
-        }
-    }
-    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) selectedUri = uri
+    fun cleanupCameraFile() {
+        cameraFilePath?.let { File(it).delete() }
     }
 
     fun back() {
@@ -96,22 +158,16 @@ internal fun PhotoLookup(
             onClearRequest()
             return
         }
-        cameraFile?.let { File(it).delete() }
-        cameraFile = null
-        if (selectedUri != null) {
-            selectedUri = null
-            onClearRequest()
-        } else {
-            pendingPhoto?.let { File(it).delete() }
-            onDismiss()
-        }
+        cleanupCameraFile()
+        onDismiss()
     }
 
     LaunchedEffect(selectedUri) {
-        val uri = selectedUri ?: return@LaunchedEffect
         try {
-            photo = withContext(Dispatchers.IO) { loadPhoto(context.contentResolver, uri) }
-            if (photo == null) error = LocalizedText("无法打开图片，请返回并重新选择。", "Could not open the photo. Go back and choose again.")
+            photo = withContext(Dispatchers.IO) { loadPhoto(context.contentResolver, selectedUri) }
+            if (photo == null) {
+                error = LocalizedText("无法打开图片，请返回并重新选择。", "Could not open the photo. Go back and choose again.")
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -120,115 +176,130 @@ internal fun PhotoLookup(
     }
 
     BackHandler(enabled = active, onBack = ::back)
-    val layoutDirection = LocalLayoutDirection.current
-    AnimatedContent(
-        targetState = selectedUri != null,
-        modifier = Modifier.fillMaxSize().clipToBounds(),
-        transitionSpec = { screenSlide(targetState, layoutDirection) },
-        label = "Photo lookup stage",
-    ) { cropping ->
-        val currentStage = cropping == (selectedUri != null)
-        var lastPhoto by remember { mutableStateOf(photo) }
-        if (currentStage) SideEffect { lastPhoto = photo }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = ::back, enabled = active && currentStage && !preparing) { Text(tr("‹ 返回", "‹ Back")) }
+
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = ::back, enabled = active && !preparing) { Text(tr("‹ 返回", "‹ Back")) }
+                Text(tr("框选要查的文字", "Select text"), style = MaterialTheme.typography.titleLarge)
+            }
+
+            val bitmap = photo
+            if (bitmap != null) {
+                CropPhoto(
+                    remember(bitmap) { bitmap.asImageBitmap() },
+                    crop,
+                    { crop = it },
+                    Modifier.weight(1f).fillMaxWidth(),
+                    enabled = active && !sending && !preparing,
+                )
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
-                        if (cropping) tr("框选要查的文字", "Select text") else tr("照片查词", "Photo lookup"),
-                        style = MaterialTheme.typography.titleLarge,
+                        tr("拖动选框移动，拖动四角调整大小。框内图片将发送给当前 AI 接口。",
+                            "Drag the selection or its corners to resize it. The cropped area goes to your AI endpoint."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    failure?.let { Text(it.message.display(), color = MaterialTheme.colorScheme.error) }
+                    error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
+                    if (sending || preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (failure?.opensSettings == true) {
+                        TextButton(onClick = {
+                            cleanupCameraFile()
+                            onSettings()
+                        }) { Text(tr("打开 AI 设置", "Open AI settings")) }
+                    }
+                    GlassPrimaryPillButton(
+                        label = if (sending) tr("正在识图…", "Analyzing…") else tr("用 AI 识图", "Analyze with AI"),
+                        enabled = active && !sending && !preparing,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (preparing || sending) return@GlassPrimaryPillButton
+                            preparing = true
+                            error = null
+                            val selection = crop
+                            scope.launch {
+                                try {
+                                    val image = withContext(Dispatchers.IO) {
+                                        encodeCroppedJpeg(bitmap, selection)
+                                    }
+                                    onVision(image)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    error = LocalizedText("无法裁剪图片，请重新框选。", "Could not crop the image. Adjust the selection.")
+                                } finally {
+                                    preparing = false
+                                }
+                            }
+                        },
                     )
                 }
-
-                val bitmap = if (currentStage) photo else lastPhoto
-                when {
-                    cropping && bitmap != null -> {
-                        CropPhoto(remember(bitmap) { bitmap.asImageBitmap() }, crop, { crop = it },
-                            Modifier.weight(1f).fillMaxWidth(), enabled = active && currentStage && !sending && !preparing)
-                        Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text(tr("拖动选框移动，拖动四角调整大小。框内图片将发送给当前 AI 接口。",
-                                "Drag the selection or its corners to resize it. The cropped area goes to your AI endpoint."),
-                                style = MaterialTheme.typography.bodySmall)
-                            failure?.let { Text(it.message.display(), color = MaterialTheme.colorScheme.error) }
-                            error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
-                            if (sending || preparing) LinearProgressIndicator(Modifier.fillMaxWidth())
-                            if (failure?.opensSettings == true) {
-                                TextButton(onClick = {
-                                    cameraFile?.let { File(it).delete() }
-                                    onSettings()
-                                }) { Text(tr("打开 AI 设置", "Open AI settings")) }
-                            }
-                            Button(
-                                enabled = active && currentStage && !sending && !preparing,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = {
-                                    if (preparing || sending) return@Button
-                                    preparing = true
-                                    error = null
-                                    val selection = crop
-                                    scope.launch {
-                                        try {
-                                            val image = withContext(Dispatchers.IO) {
-                                                encodeCroppedJpeg(bitmap, selection)
-                                            }
-                                            onVision(image)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            error = LocalizedText("无法裁剪图片，请重新框选。", "Could not crop the image. Adjust the selection.")
-                                        } finally {
-                                            preparing = false
-                                        }
-                                    }
-                                },
-                            ) { Text(if (sending) tr("正在识图…", "Analyzing…") else tr("用 AI 识图", "Analyze with AI")) }
-                        }
-                    }
-                    cropping -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        if (error == null) CircularProgressIndicator()
-                        else error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
-                    }
-                    else -> Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = active && currentStage, onClick = {
-                            try {
-                                val folder = File(context.cacheDir, "lookup-camera").apply { mkdirs() }
-                                val file = File.createTempFile("capture-", ".jpg", folder)
-                                pendingPhoto = file.path
-                                camera.launch(photoUri(context, file))
-                            } catch (_: Exception) {
-                                pendingPhoto?.let { File(it).delete() }
-                                pendingPhoto = null
-                                error = LocalizedText("无法打开相机，可以改用相册。", "Could not open the camera. You can use your photo library.")
-                            }
-                        }) { Text(tr("拍照", "Take photo")) }
-                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = active && currentStage, onClick = {
-                            gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) { Text(tr("从相册选择", "Choose photo")) }
-                    }
+            } else {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (error == null) CircularProgressIndicator()
+                    else error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
     }
+
     LaunchedEffect(active, completed) {
         if (active && completed) {
-            cameraFile?.let { File(it).delete() }
+            cleanupCameraFile()
             onComplete()
         }
     }
 }
 
 @Composable
-internal fun CameraMark() {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
+internal fun CameraMark(color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Canvas(Modifier.size(22.dp)) {
         val line = 1.7.dp.toPx()
         drawRoundRect(color, Offset(size.width * 0.09f, size.height * 0.26f),
             Size(size.width * 0.82f, size.height * 0.58f), CornerRadius(3.dp.toPx()), style = Stroke(line))
         drawCircle(color, size.width * 0.16f, Offset(size.width * 0.5f, size.height * 0.55f), style = Stroke(line))
         drawLine(color, Offset(size.width * 0.36f, size.height * 0.15f),
-            Offset(size.width * 0.64f, size.height * 0.15f), line)
+            Offset(size.width * 0.64f, size.height * 0.15f), line, StrokeCap.Round)
+    }
+}
+
+@Composable
+internal fun GalleryMark(color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Canvas(Modifier.size(22.dp)) {
+        val line = 1.7.dp.toPx()
+        drawRoundRect(
+            color,
+            Offset(size.width * 0.12f, size.height * 0.18f),
+            Size(size.width * 0.76f, size.height * 0.64f),
+            CornerRadius(3.dp.toPx()),
+            style = Stroke(line),
+        )
+        drawCircle(color, size.width * 0.08f, Offset(size.width * 0.34f, size.height * 0.38f))
+        drawLine(
+            color,
+            Offset(size.width * 0.18f, size.height * 0.74f),
+            Offset(size.width * 0.48f, size.height * 0.48f),
+            line,
+            StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(size.width * 0.48f, size.height * 0.48f),
+            Offset(size.width * 0.66f, size.height * 0.64f),
+            line,
+            StrokeCap.Round,
+        )
+        drawLine(
+            color,
+            Offset(size.width * 0.58f, size.height * 0.58f),
+            Offset(size.width * 0.82f, size.height * 0.38f),
+            line,
+            StrokeCap.Round,
+        )
     }
 }
 
@@ -356,7 +427,7 @@ private fun cropBitmap(bitmap: Bitmap, crop: Rect): Bitmap {
         (cropped.height * scale).roundToInt().coerceAtLeast(1),
         true,
     )
-    if (scaled !== cropped) cropped.recycle()
+    if (scaled !== cropped && cropped !== bitmap) cropped.recycle()
     return scaled
 }
 

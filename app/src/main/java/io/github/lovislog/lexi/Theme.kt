@@ -49,12 +49,16 @@ internal data class LexiGlassColors(
     val dangerInk: Color,
     val sheetScrim: Color,
     val divider: Color,
+    val pearlFill: Color,
+    val hairline: Color,
 )
 
 internal val LocalLexiGlass = staticCompositionLocalOf { LightGlass }
 
 internal enum class GlassVariant { CARD, CHROME, SHEET }
 
+// Light tokens aligned with Apple DESIGN.md:
+// Action Blue #0066cc, Parchment #f5f5f7, Pure White #ffffff, Ink #1d1d1f, Hairline #e0e0e0.
 private fun lightPalette(accent: Accent): ColorScheme = lightColorScheme(
     primary = when (accent) {
         Accent.BLUE -> Color(0xFF0066CC)
@@ -63,131 +67,137 @@ private fun lightPalette(accent: Accent): ColorScheme = lightColorScheme(
     },
     onPrimary = Color.White,
     primaryContainer = when (accent) {
-        Accent.BLUE -> Color(0xFFDCEBFF)
-        Accent.VIOLET -> Color(0xFFEBE2FF)
-        Accent.MINT -> Color(0xFFCFF4EC)
+        Accent.BLUE -> Color(0xFFE3F0FF)
+        Accent.VIOLET -> Color(0xFFEFE6FF)
+        Accent.MINT -> Color(0xFFD5F5EE)
     },
     onPrimaryContainer = when (accent) {
-        Accent.BLUE -> Color(0xFF0A3A7A)
+        Accent.BLUE -> Color(0xFF004999)
         Accent.VIOLET -> Color(0xFF42188A)
         Accent.MINT -> Color(0xFF064E47)
     },
-    secondary = Color(0xFF505159),
+    secondary = Color(0xFF333333),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE8E8ED),
+    secondaryContainer = Color(0xFFEAEAEF),
     onSecondaryContainer = Color(0xFF1D1D1F),
     background = Color(0xFFF5F5F7),
     onBackground = Color(0xFF1D1D1F),
     surface = Color.White,
     surfaceTint = Color.Transparent,
-    surfaceContainerLow = Color(0xFFF7F7FA),
+    surfaceContainerLow = Color(0xFFFAFAFC),
     surfaceContainerLowest = Color.White,
     onSurface = Color(0xFF1D1D1F),
-    surfaceVariant = Color(0xFFEBEBF0),
-    onSurfaceVariant = Color(0xFF575860),
-    surfaceContainer = Color(0xFFF1F1F5),
-    surfaceContainerHigh = Color(0xFFE9E9EE),
-    surfaceContainerHighest = Color(0xFFE2E2E8),
-    outline = Color(0xFF787881),
-    outlineVariant = Color(0xFFDADAE0),
-    error = Color(0xFFC82828),
+    surfaceVariant = Color(0xFFECECF0),
+    onSurfaceVariant = Color(0xFF63636B),
+    surfaceContainer = Color(0xFFF2F2F6),
+    surfaceContainerHigh = Color(0xFFEAEAEF),
+    surfaceContainerHighest = Color(0xFFE0E0E6),
+    outline = Color(0xFF7A7A7A),
+    outlineVariant = Color(0xFFE0E0E0),
+    error = Color(0xFFD32F2F),
     onError = Color.White,
-    errorContainer = Color(0xFFFDE2E2),
+    errorContainer = Color(0xFFFDE6E6),
     onErrorContainer = Color(0xFF8C1414),
 )
 
+// Dark tokens aligned with Apple DESIGN.md:
+// Sky Link Blue #2997ff, Pure/Deep Black void, Tile surfaces #252527 / #272729 / #2a2a2c, Body #ffffff / #cccccc.
 private fun darkPalette(accent: Accent): ColorScheme = darkColorScheme(
     primary = when (accent) {
-        Accent.BLUE -> Color(0xFF69B3FF)
+        Accent.BLUE -> Color(0xFF2997FF)
         Accent.VIOLET -> Color(0xFFC3A5FF)
-        Accent.MINT -> Color(0xFF62DBC5)
+        Accent.MINT -> Color(0xFF5EE0C8)
     },
     onPrimary = when (accent) {
-        Accent.BLUE -> Color(0xFF041C3A)
+        Accent.BLUE -> Color(0xFF001C3A)
         Accent.VIOLET -> Color(0xFF1F0947)
         Accent.MINT -> Color(0xFF03231F)
     },
     primaryContainer = when (accent) {
-        Accent.BLUE -> Color(0xFF193A5C)
-        Accent.VIOLET -> Color(0xFF372956)
-        Accent.MINT -> Color(0xFF113F39)
+        Accent.BLUE -> Color(0xFF143559)
+        Accent.VIOLET -> Color(0xFF352654)
+        Accent.MINT -> Color(0xFF103D37)
     },
     onPrimaryContainer = when (accent) {
-        Accent.BLUE -> Color(0xFFD6E9FF)
+        Accent.BLUE -> Color(0xFFD4EAFF)
         Accent.VIOLET -> Color(0xFFECE2FF)
         Accent.MINT -> Color(0xFFC8FAF1)
     },
-    secondary = Color(0xFFB6B6C0),
-    onSecondary = Color(0xFF151518),
-    secondaryContainer = Color(0xFF303035),
-    onSecondaryContainer = Color(0xFFF4F4F7),
-    background = Color(0xFF0D0D10),
-    onBackground = Color(0xFFF5F5F7),
-    surface = Color(0xFF1D1D21),
+    secondary = Color(0xFFCCCCCC),
+    onSecondary = Color(0xFF141416),
+    secondaryContainer = Color(0xFF2A2A2C),
+    onSecondaryContainer = Color(0xFFFFFFFF),
+    background = Color(0xFF0B0B0D),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF1D1D1F),
     surfaceTint = Color.Transparent,
-    surfaceContainerLow = Color(0xFF19191C),
-    surfaceContainerLowest = Color(0xFF101012),
-    onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF2C2C31),
-    onSurfaceVariant = Color(0xFFB6B6BF),
-    surfaceContainer = Color(0xFF242428),
-    surfaceContainerHigh = Color(0xFF2B2B30),
-    surfaceContainerHighest = Color(0xFF38383D),
-    outline = Color(0xFF8C8C95),
-    outlineVariant = Color(0xFF404046),
-    error = Color(0xFFFF8A8A),
+    surfaceContainerLow = Color(0xFF161618),
+    surfaceContainerLowest = Color(0xFF000000),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF272729),
+    onSurfaceVariant = Color(0xFFBBBBBF),
+    surfaceContainer = Color(0xFF252527),
+    surfaceContainerHigh = Color(0xFF2A2A2C),
+    surfaceContainerHighest = Color(0xFF343438),
+    outline = Color(0xFF8A8A92),
+    outlineVariant = Color(0xFF3A3A3E),
+    error = Color(0xFFFF6B6B),
     onError = Color(0xFF470808),
-    errorContainer = Color(0xFF4A1920),
-    onErrorContainer = Color(0xFFFFD6D6),
+    errorContainer = Color(0xFF481B21),
+    onErrorContainer = Color(0xFFFFD8D8),
 )
 
-// The material stays neutral when the accent changes. The backdrop supplies the colour.
+// Neutral optical glass material: backdrop supplies color, rim supplies depth.
 private val LightGlass = LexiGlassColors(
     isDark = false,
-    cardFillTop = Color(0xEFFFFFFF),
-    chrome = Color(0xAAFFFFFF),
-    sheet = Color(0xEDF7F7FA),
-    rimTopLeft = Color.White,
-    rimMiddle = Color(0x26606470),
-    rimBottomRight = Color(0xD9FFFFFF),
-    shadow = Color(0x80353644),
-    selection = Color(0x18656575),
-    insetFill = Color(0x0F343444),
-    insetBorder = Color(0x10343444),
-    pillBg = Color(0x10646472),
-    pillInk = Color(0xFF45454D),
-    positiveBg = Color(0xFFDBF4E6),
-    positiveInk = Color(0xFF0E6540),
-    warningBg = Color(0xFFFFF0D4),
-    warningInk = Color(0xFF874607),
-    dangerBg = Color(0xFFFFE5E5),
-    dangerInk = Color(0xFFA42225),
-    sheetScrim = Color(0x40101014),
-    divider = Color(0x243C3C43),
+    cardFillTop = Color(0xF5FFFFFF),
+    chrome = Color(0xB8FFFFFF),
+    sheet = Color(0xE8F5F5F7),
+    rimTopLeft = Color(0xFFFFFFFF),
+    rimMiddle = Color(0x1E1D1D1F),
+    rimBottomRight = Color(0xE6FFFFFF),
+    shadow = Color(0x38000000),
+    selection = Color(0x181D1D1F),
+    insetFill = Color(0x0B1D1D1F),
+    insetBorder = Color(0x121D1D1F),
+    pillBg = Color(0x0E1D1D1F),
+    pillInk = Color(0xFF333333),
+    positiveBg = Color(0xFFDCF5E7),
+    positiveInk = Color(0xFF0D633E),
+    warningBg = Color(0xFFFFF1D6),
+    warningInk = Color(0xFF8A4707),
+    dangerBg = Color(0xFFFFE6E6),
+    dangerInk = Color(0xFFA82024),
+    sheetScrim = Color(0x45000000),
+    divider = Color(0x1A1D1D1F),
+    pearlFill = Color(0xFFFAFAFC),
+    hairline = Color(0xFFE0E0E0),
 )
 
 private val DarkGlass = LexiGlassColors(
     isDark = true,
-    cardFillTop = Color(0xE5202024),
-    chrome = Color(0xAA323237),
-    sheet = Color(0xE6222226),
-    rimTopLeft = Color(0x6BFFFFFF),
-    rimMiddle = Color(0x0DFFFFFF),
-    rimBottomRight = Color(0x45FFFFFF),
-    shadow = Color(0xCE000000),
-    selection = Color(0x1EFFFFFF),
-    insetFill = Color(0x10FFFFFF),
-    insetBorder = Color(0x0DFFFFFF),
-    pillBg = Color(0x16FFFFFF),
-    pillInk = Color(0xFFD6D6DD),
-    positiveBg = Color(0xFF153C2B),
-    positiveInk = Color(0xFF78E4AE),
-    warningBg = Color(0xFF412F18),
-    warningInk = Color(0xFFFFCE79),
-    dangerBg = Color(0xFF481E24),
-    dangerInk = Color(0xFFFF9F9F),
-    sheetScrim = Color(0x80000000),
-    divider = Color(0x20FFFFFF),
+    cardFillTop = Color(0xEC1D1D20),
+    chrome = Color(0xB2272729),
+    sheet = Color(0xE8222225),
+    rimTopLeft = Color(0x73FFFFFF),
+    rimMiddle = Color(0x14FFFFFF),
+    rimBottomRight = Color(0x40FFFFFF),
+    shadow = Color(0xB8000000),
+    selection = Color(0x24FFFFFF),
+    insetFill = Color(0x12FFFFFF),
+    insetBorder = Color(0x14FFFFFF),
+    pillBg = Color(0x18FFFFFF),
+    pillInk = Color(0xFFDDDDDF),
+    positiveBg = Color(0xFF143B29),
+    positiveInk = Color(0xFF72E6AC),
+    warningBg = Color(0xFF402D16),
+    warningInk = Color(0xFFFFCF7A),
+    dangerBg = Color(0xFF481C22),
+    dangerInk = Color(0xFFFF9B9B),
+    sheetScrim = Color(0x88000000),
+    divider = Color(0x1FFFFFFF),
+    pearlFill = Color(0xFF2A2A2C),
+    hairline = Color(0xFF38383C),
 )
 
 @Composable
@@ -197,23 +207,57 @@ internal fun Appearance.isDarkActive(): Boolean = when (themeMode) {
     ThemeMode.DARK -> true
 }
 
-private fun TextStyle.lexi() = copy(fontFamily = FontFamily.SansSerif, fontFeatureSettings = "tnum", letterSpacing = 0.sp)
+// Apple typography discipline: tight negative tracking on >=17sp text, 17sp / 1.47 body,
+// weight ladder 300 / 400 / 600 / 700 (avoiding ambiguous 500).
+private fun TextStyle.lexi() = copy(fontFamily = FontFamily.SansSerif, fontFeatureSettings = "tnum")
 private val LexiTypography = Typography().let { t ->
     Typography(
-        displayLarge = t.displayLarge.lexi(), displayMedium = t.displayMedium.lexi(), displaySmall = t.displaySmall.lexi(),
-        headlineLarge = t.headlineLarge.lexi(), headlineMedium = t.headlineMedium.lexi().copy(fontSize = 32.sp, lineHeight = 40.sp, letterSpacing = (-0.5).sp), headlineSmall = t.headlineSmall.lexi(),
-        titleLarge = t.titleLarge.lexi(), titleMedium = t.titleMedium.lexi().copy(fontSize = 17.sp),
-        titleSmall = t.titleSmall.lexi().copy(fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium),
-        bodyLarge = t.bodyLarge.lexi().copy(fontSize = 17.sp, lineHeight = 25.sp), bodyMedium = t.bodyMedium.lexi(), bodySmall = t.bodySmall.lexi().copy(fontSize = 13.sp, lineHeight = 18.sp),
-        labelLarge = t.labelLarge.lexi(), labelMedium = t.labelMedium.lexi(), labelSmall = t.labelSmall.lexi(),
+        displayLarge = t.displayLarge.lexi().copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp),
+        displayMedium = t.displayMedium.lexi().copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp),
+        displaySmall = t.displaySmall.lexi().copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp),
+        headlineLarge = t.headlineLarge.lexi().copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp),
+        headlineMedium = t.headlineMedium.lexi().copy(
+            fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.42).sp,
+        ),
+        headlineSmall = t.headlineSmall.lexi().copy(
+            fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.32).sp,
+        ),
+        titleLarge = t.titleLarge.lexi().copy(
+            fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.22).sp,
+        ),
+        titleMedium = t.titleMedium.lexi().copy(
+            fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.32).sp,
+        ),
+        titleSmall = t.titleSmall.lexi().copy(
+            fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp,
+        ),
+        bodyLarge = t.bodyLarge.lexi().copy(
+            fontSize = 17.sp, lineHeight = 25.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.32).sp,
+        ),
+        bodyMedium = t.bodyMedium.lexi().copy(
+            fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.18).sp,
+        ),
+        bodySmall = t.bodySmall.lexi().copy(
+            fontSize = 13.sp, lineHeight = 19.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.1).sp,
+        ),
+        labelLarge = t.labelLarge.lexi().copy(
+            fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.18).sp,
+        ),
+        labelMedium = t.labelMedium.lexi().copy(
+            fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Normal, letterSpacing = (-0.08).sp,
+        ),
+        labelSmall = t.labelSmall.lexi().copy(
+            fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.sp,
+        ),
     )
 }
 
+// Consistent Apple radius ladder: sm=8dp, md=11dp, lg=18dp, sheet/card=24dp, overlay=28dp.
 private val LexiShapes = Shapes(
-    extraSmall = RoundedCornerShape(12.dp),
-    small = RoundedCornerShape(14.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(11.dp),
     medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
