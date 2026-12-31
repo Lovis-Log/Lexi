@@ -54,12 +54,16 @@ internal data class CardRow(
     val archived: Boolean,
     val firstReviewAt: Long?,
     val lastCompletedAt: Long?,
+    val note: String?,
 )
 
 @Dao
 internal interface LexiDao {
     @Query("SELECT * FROM lookup_cache WHERE id = :id AND version = :version")
     suspend fun cached(id: String, version: Int): CachedLookup?
+
+    @Query("SELECT * FROM lookup_cache WHERE id = :id")
+    suspend fun cachedAnyVersion(id: String): CachedLookup?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun cache(lookup: CachedLookup)
@@ -70,6 +74,7 @@ internal interface LexiDao {
         LEFT JOIN lookup_cache AS cache ON cache.id = history.id
         LEFT JOIN flashcards AS cards ON cards.id = history.id
         ORDER BY history.viewedAt DESC, history.id
+        LIMIT 500
     """)
     fun observeHistory(): Flow<List<HistoryLookupRow>>
 
@@ -100,6 +105,12 @@ internal interface LexiDao {
     @Update
     suspend fun update(card: CardRow)
 
+    @Query("UPDATE flashcards SET note = :note WHERE id = :id")
+    suspend fun updateNote(id: String, note: String?): Int
+
+    @Query("SELECT * FROM flashcards WHERE id IN (:ids)")
+    suspend fun cardsByIds(ids: List<String>): List<CardRow>
+
     @Query("UPDATE flashcards SET archived = :archived WHERE id IN (:ids) AND archived != :archived")
     suspend fun setArchived(ids: List<String>, archived: Boolean): Int
 
@@ -125,7 +136,13 @@ internal val LexiMigration2To3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [CachedLookup::class, CardRow::class, HistoryRow::class], version = 3)
+internal val LexiMigration3To4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE flashcards ADD COLUMN note TEXT")
+    }
+}
+
+@Database(entities = [CachedLookup::class, CardRow::class, HistoryRow::class], version = 4)
 internal abstract class LexiDatabase : RoomDatabase() {
     abstract fun lexiDao(): LexiDao
 }

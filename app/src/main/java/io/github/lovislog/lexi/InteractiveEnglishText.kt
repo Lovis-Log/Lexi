@@ -4,6 +4,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 
+internal val LocalBasicExampleWords = compositionLocalOf { emptySet<String>() }
+
 @Composable
 internal fun InteractiveEnglishText(
     segments: List<EnglishSegment>,
@@ -28,22 +31,28 @@ internal fun InteractiveEnglishText(
     onLookup: (LookupInput) -> Unit,
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
+    highlightDifficult: Boolean = false,
+    lookupContext: String = fullSentence,
 ) {
-    val valid = remember(segments, fullSentence) { segments.recreate(fullSentence) && segments.any { it.query != null } }
-    if (!valid) {
+    val basicWords = LocalBasicExampleWords.current
+    val links = remember(segments, fullSentence, highlightDifficult, basicWords) {
+        val aligned = segments.takeIf { it.recreate(fullSentence) }.orEmpty()
+        if (highlightDifficult) exampleLinks(fullSentence, aligned, basicWords) else aligned
+    }
+    if (links.none { it.query != null }) {
         Text(fullSentence, modifier, style = style)
         return
     }
     val colors = MaterialTheme.colorScheme
-    var layout by remember(segments, fullSentence) { mutableStateOf<TextLayoutResult?>(null) }
+    var layout by remember(links, fullSentence) { mutableStateOf<TextLayoutResult?>(null) }
     val label = buildAnnotatedString {
-        segments.forEach { segment ->
+        links.forEach { segment ->
             val query = segment.query
             if (query == null) append(segment.text)
             else withLink(LinkAnnotation.Clickable(
                 tag = query,
                 styles = TextLinkStyles(focusedStyle = SpanStyle(background = colors.primaryContainer)),
-                linkInteractionListener = { onLookup(LookupInput(query, fullSentence)) },
+                linkInteractionListener = { onLookup(LookupInput(query, lookupContext)) },
             )) { append(segment.text) }
         }
     }
@@ -51,7 +60,7 @@ internal fun InteractiveEnglishText(
     Text(label, modifier.drawBehind {
         val result = layout ?: return@drawBehind
         var start = 0
-        segments.forEach { segment ->
+        links.forEach { segment ->
             val end = start + segment.text.length
             if (segment.query != null) {
                 val color = if (segment.isPhrase) colors.primary else colors.onSurfaceVariant
@@ -72,4 +81,46 @@ internal fun InteractiveEnglishText(
             start = end
         }
     }, style = style, onTextLayout = { layout = it })
+}
+
+@Composable
+internal fun LinkedExpression(
+    text: String,
+    onLookup: (LookupInput) -> Unit,
+    style: TextStyle = LocalTextStyle.current,
+    query: String = text,
+    context: String = "",
+) {
+    val segments = remember(text, query) {
+        if (text.isBlank()) emptyList()
+        else listOf(EnglishSegment(text, query, query.any(Char::isWhitespace)))
+    }
+    InteractiveEnglishText(segments, text, onLookup, style = style, lookupContext = context)
+}
+
+private val ExampleToken = Regex("""[A-Za-z]+(?:['’\-][A-Za-z]+)*""")
+
+private fun exampleLinks(
+    sentence: String,
+    source: List<EnglishSegment>,
+    basicWords: Set<String>,
+): List<EnglishSegment> = buildList {
+    for (segment in source.ifEmpty { listOf(EnglishSegment(sentence, null, false)) }) {
+        val tokens = ExampleToken.findAll(segment.text).toList()
+        if (segment.isPhrase && segment.query != null && tokens.size > 1) {
+            add(segment)
+            continue
+        }
+        var position = 0
+        for (token in tokens) {
+            if (position < token.range.first) {
+                add(EnglishSegment(segment.text.substring(position, token.range.first), null, false))
+            }
+            val query = if (token.value.isBasicExampleWord(basicWords)) null
+                else segment.query.takeIf { tokens.size == 1 } ?: token.value.searchKey()
+            add(EnglishSegment(token.value, query, false))
+            position = token.range.last + 1
+        }
+        if (position < segment.text.length) add(EnglishSegment(segment.text.substring(position), null, false))
+    }
 }

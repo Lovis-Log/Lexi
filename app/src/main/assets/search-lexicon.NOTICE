@@ -1,0 +1,9 @@
+Lexi bundles a frequency-ranked subset of ECDICT for search suggestions.
+The subset retains English headwords and shortened Chinese glosses, with
+additional common phrases and glosses maintained by Lexi.
+
+Source: https://github.com/skywind3000/ECDICT
+Revision: 9c46923fb81a2eb6c264a3a1689562ea7bc56b6a
+License: MIT (see search-lexicon.LICENSE)
+
+To regenerate search-lexicon.tsv from the source CSV, run tools/build_search_lexicon.py.

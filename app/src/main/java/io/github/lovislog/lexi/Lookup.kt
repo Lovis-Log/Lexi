@@ -27,7 +27,7 @@ data class Example(
 )
 
 @Serializable
-data class Sense(val pos: String, val en: String, val zh: String)
+data class Sense(val pos: String, val en: String, val zh: String, val example: Example? = null)
 
 @Serializable
 data class Alternative(val label: String, val en: String)

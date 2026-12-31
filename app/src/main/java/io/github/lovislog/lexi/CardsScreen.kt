@@ -1,23 +1,33 @@
 package io.github.lovislog.lexi
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateRectAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,42 +38,63 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun ReviewPage(
-
     modifier: Modifier, cards: List<SavedCard>, working: Boolean, session: ReviewSession,
     onSync: (ReviewDay, Set<String>, List<SavedCard>) -> Unit, onFocus: (String) -> Unit,
-    onRate: (SavedCard, Rating) -> Unit, onLookup: (LookupInput) -> Unit,
+    onRate: (SavedCard, Rating) -> Unit, onLookup: (LookupInput) -> Unit, pageActive: Boolean,
 ) {
     var showDue by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    val limit = LocalAppearance.current.dailyLimit
+    val day = remember(now) { reviewDay(now) }
+    val active = remember(cards) { cards.filterNot { it.archived }.associateBy { it.id } }
+    val nextUpcomingBoundary = remember(active, day, now) {
+        val nextDue = active.values.asSequence()
+            .map { it.schedule.dueAt }
+            .filter { it > now }
+            .minOrNull()
+        if (nextDue != null) minOf(nextDue, day.end) else day.end
+    }
+    LaunchedEffect(pageActive, nextUpcomingBoundary) {
+        if (!pageActive) return@LaunchedEffect
+        now = System.currentTimeMillis()
         while (true) {
+            val wait = (nextUpcomingBoundary - System.currentTimeMillis()).coerceIn(1_000L, 60_000L)
+            delay(wait)
             now = System.currentTimeMillis()
-            delay(1_000)
+            if (now >= nextUpcomingBoundary) break
         }
     }
-    val limit = LocalAppearance.current.dailyLimit
-    val day = reviewDay(now)
-    val active = remember(cards) { cards.filterNot { it.archived }.associateBy { it.id } }
     val reviewedWords = remember(cards, day) {
         cards.filter { day.includes(it.schedule.lastReviewAt) }.mapTo(mutableSetOf()) { it.result.reviewWordKey }
     }
@@ -72,7 +103,9 @@ internal fun ReviewPage(
     val newDue = remember(active, remaining, now, reviewedWords) {
         buildReviewQueue(active.values.toList(), remaining, now, reviewedWords)
     }
-    LaunchedEffect(day, active.keys, newDue) { onSync(day, active.keys, newDue) }
+    LaunchedEffect(pageActive, day, active.keys, newDue) {
+        if (pageActive) onSync(day, active.keys, newDue)
+    }
 
     val eligible = active.values
     val admissible = newDue.mapTo(mutableSetOf()) { it.id }
@@ -85,8 +118,10 @@ internal fun ReviewPage(
     val head = queue.firstOrNull()
     val card = head?.second
 
+    val dockBottom = LocalDockBottomInset.current
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 16.dp),
+        modifier.verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         PageTitle(tr("复习", "Review"))
@@ -95,6 +130,7 @@ internal fun ReviewPage(
             Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
             FilledTonalButton(
                 onClick = { showDue = true },
+                shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
             ) { Text(tr("查看全部", "View all")) }
         }
@@ -132,12 +168,13 @@ internal fun ReviewPage(
         }
     }
 
-    cards.firstOrNull { it.id == detailId }?.let { detail ->
+    cards.firstOrNull { pageActive && it.id == detailId }?.let { detail ->
         LibraryDetail(detail, onLookup, fullExplanation = true) { detailId = null }
     }
 
-    if (showDue) LexiSheet(tr("待复习清单", "Due cards"), onDismiss = { showDue = false }) {
+    if (pageActive && showDue) LexiSheet(tr("待复习清单", "Due cards"), expandable = true, onDismiss = { showDue = false }) { close ->
         LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -146,7 +183,7 @@ internal fun ReviewPage(
                 Surface(
                     onClick = {
                         onFocus(item.id)
-                        showDue = false
+                        close()
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -163,16 +200,20 @@ internal fun ReviewPage(
 
 @Composable
 private fun ReviewCard(
-
     card: SavedCard, now: Long, count: Int, working: Boolean, expression: Boolean, relearning: Boolean,
     onRate: (SavedCard, Rating) -> Unit, onLookup: (LookupInput) -> Unit, onDetails: () -> Unit,
 ) {
     var flipped by rememberSaveable { mutableStateOf(false) }
     var showHints by rememberSaveable { mutableStateOf(false) }
     val angle by animateFloatAsState(
-        if (flipped) 180f else 0f, tween(420, easing = FastOutSlowInEasing), label = "Card flip",
+        if (flipped) 180f else 0f,
+        spring(dampingRatio = 0.76f, stiffness = 295f),
+        label = "Card flip",
     )
     val back = angle > 90f
+    val glass = LocalLexiGlass.current
+    val flipInteraction = remember { MutableInteractionSource() }
+    val glareAlpha = (1f - abs(angle - 90f) / 90f).coerceIn(0f, 1f) * if (glass.isDark) 0.14f else 0.28f
     val answer = card.result.explanation
     val faces = remember(card.result, expression) { card.result.reviewFaces(expression) }
     val face = if (back) faces.back else faces.front
@@ -186,31 +227,58 @@ private fun ReviewCard(
     val flipLabel = if (flipped) tr("翻回题面", "Flip to prompt") else tr("翻到答案", "Flip to answer")
     val flipHint = tr("轻触卡片翻转", "Tap card to flip")
     val shape = RoundedCornerShape(24.dp)
+    val goodDueAt = remember(card.id, card.schedule, now / 60_000L) {
+        ReviewScheduler.rate(card.schedule, Rating.GOOD, now).dueAt
+    }
 
     Box(Modifier.fillMaxWidth().padding(bottom = if (count > 1) 14.dp else 0.dp)) {
         if (count > 2) {
             Box(Modifier.matchParentSize().offset(y = 14.dp).padding(horizontal = 24.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f), shape))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f), shape)
+                .border(1.dp, glass.insetBorder, shape))
         }
         if (count > 1) {
             Box(Modifier.matchParentSize().offset(y = 7.dp).padding(horizontal = 12.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, shape))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f), shape)
+                .border(1.dp, glass.insetBorder, shape))
         }
         FrostedCard(
-            Modifier.fillMaxWidth().graphicsLayer {
-                rotationY = if (angle <= 90f) angle else angle - 180f
-                cameraDistance = 14f * density
-            }, radius = 25,
+            Modifier.fillMaxWidth()
+                .liquidPress(flipInteraction, pressedScale = 0.985f)
+                .graphicsLayer {
+                    rotationY = if (angle <= 90f) angle else angle - 180f
+                    cameraDistance = 16f * density
+                }
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surface)
+                .drawWithContent {
+                    drawContent()
+                    if (glareAlpha > 0.005f) {
+                        val sweep = (angle / 180f) * size.width
+                        drawRect(
+                            Brush.linearGradient(
+                                colors = listOf(Color.Transparent, Color.White.copy(alpha = glareAlpha), Color.Transparent),
+                                start = Offset(sweep - size.width * 0.45f, 0f),
+                                end = Offset(sweep + size.width * 0.45f, size.height),
+                            ),
+                        )
+                    }
+                },
+            radius = 24,
         ) {
             Column(
-                Modifier.fillMaxWidth().heightIn(min = 278.dp).clickable(onClickLabel = flipLabel) { flipped = !flipped }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().heightIn(min = 286.dp)
+                    .clickable(
+                        interactionSource = flipInteraction,
+                        indication = null,
+                        onClickLabel = flipLabel,
+                    ) { flipped = !flipped }
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Tag(badge)
-
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     InteractiveEnglishText(face.titleSegments, face.title, onLookup,
@@ -218,7 +286,7 @@ private fun ReviewCard(
                     if (answer.kind != ContentKind.SENTENCE && back == expression) ResultPhonetics(answer)
                     if (face.supportingText.isNotBlank()) {
                         InteractiveEnglishText(face.supportingSegments, face.supportingText, onLookup,
-                            style = MaterialTheme.typography.bodyMedium)
+                            style = MaterialTheme.typography.bodyMedium, highlightDifficult = true)
                     }
                     face.notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
                     if (face.hints.isNotEmpty()) {
@@ -240,28 +308,32 @@ private fun ReviewCard(
         }
     }
     AnimatedVisibility(flipped && back) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Rating.entries.forEach { rating ->
-                val dueAt = ReviewScheduler.rate(card.schedule, rating, now).dueAt
-                val (label, tint) = when (rating) {
-                    Rating.AGAIN -> tr("忘了", "Forgot") to Color(0xFFFCE8E6)
-                    Rating.HARD -> tr("模糊", "Unsure") to Color(0xFFFFF1D8)
-                    Rating.GOOD -> tr("掌握", "Got it") to Color(0xFFE3F4E9)
+                val interaction = remember { MutableInteractionSource() }
+                val (label, bg, ink) = when (rating) {
+                    Rating.AGAIN -> Triple(tr("忘了", "Forgot"), glass.dangerBg, glass.dangerInk)
+                    Rating.HARD -> Triple(tr("模糊", "Unsure"), glass.warningBg, glass.warningInk)
+                    Rating.GOOD -> Triple(tr("掌握", "Got it"), glass.positiveBg, glass.positiveInk)
                 }
                 Surface(
-                    onClick = { if (flipped) onRate(card, rating) }, enabled = !working,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(15.dp), color = tint,
+                    onClick = { if (flipped) onRate(card, rating) },
+                    enabled = !working,
+                    interactionSource = interaction,
+                    modifier = Modifier.weight(1f).liquidPress(interaction, pressedScale = 0.95f),
+                    shape = RoundedCornerShape(18.dp),
+                    color = bg,
                 ) {
-                    Column(Modifier.padding(horizontal = 5.dp, vertical = 11.dp),
+                    Column(Modifier.padding(horizontal = 6.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(label, style = MaterialTheme.typography.labelLarge)
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = ink, fontWeight = FontWeight.SemiBold)
                         val interval = when (rating) {
                             Rating.AGAIN -> tr("隔 2–3 张", "After 2–3 cards")
                             Rating.HARD -> tr("隔 5–6 张", "After 5–6 cards")
-                            Rating.GOOD -> formatInterval(dueAt - now)
+                            Rating.GOOD -> formatInterval(goodDueAt - now)
                         }
                         Text(interval, style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = ink.copy(alpha = 0.82f))
                     }
                 }
             }
@@ -282,41 +354,84 @@ private fun formatInterval(milliseconds: Long): String {
 
 private enum class LibraryFilter(val language: LibraryLanguage?, val zh: String, val en: String) {
     ALL(null, "全部", "All"),
-    ENGLISH(LibraryLanguage.EN, "英文词库", "English"),
-    CHINESE(LibraryLanguage.ZH, "中文词库", "Chinese"),
+    ENGLISH(LibraryLanguage.EN, "英文", "English"),
+    CHINESE(LibraryLanguage.ZH, "中文", "Chinese"),
 }
 
+/**
+ * Minimalist Library screen:
+ * - Single clean language toggle (`All | English | Chinese`) + placeholder-free Liquid Glass search bar.
+ * - Both Manage button and card long-press enter in-place multi-select management with fluid zero-jump transitions.
+ * - Pure double-chevron icon button for Collapse/Expand all.
+ * - Seamless top edge fade (zero status-bar horizontal seam).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LibraryPage(
     modifier: Modifier, cards: List<SavedCard>, working: Boolean,
-    managing: Boolean, onManage: (Boolean) -> Unit,
+    managing: Boolean, active: Boolean, onManage: (Boolean) -> Unit,
     onPause: (List<String>, Boolean) -> Unit, onDelete: (List<String>) -> Unit,
-    onLookup: (LookupInput) -> Unit, onAdd: () -> Unit,
+    onLookup: (LookupInput) -> Unit, onSaveNote: (String, String) -> Unit,
+    onRefresh: (List<String>) -> Unit,
+    refreshProgress: Pair<Int, Int>?,
 ) {
     val colors = MaterialTheme.colorScheme
-    var search by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
-    var kind by rememberSaveable { mutableStateOf<ContentKind?>(null) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
     var detailId by rememberSaveable { mutableStateOf<String?>(null) }
     var pausedOnly by rememberSaveable(managing) { mutableStateOf(false) }
-    var selectedIds by rememberSaveable(managing) { mutableStateOf(arrayListOf<String>()) }
+    var selectedIds by rememberSaveable { mutableStateOf<List<String>>(arrayListOf()) }
     var confirmDelete by rememberSaveable(managing) { mutableStateOf(false) }
-    var collapsedDates by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val visible = remember(cards, filter, kind, search, managing, pausedOnly) {
+    val searchFocus = remember { FocusRequester() }
+    LaunchedEffect(managing) {
+        if (!managing) selectedIds = arrayListOf()
+    }
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            withFrameNanos {}
+            searchFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    BackHandler(enabled = searchOpen) {
+        search = ""
+        searchOpen = false
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+    val accordion = rememberDateAccordion()
+    val libraryScroll = rememberLazyListState()
+    val listLayer = rememberGraphicsLayer()
+    val listOrigin = remember { mutableStateOf(Offset.Zero) }
+    var headerHeightDp by remember { mutableStateOf(128.dp) }
+    var manageBarHeightDp by remember { mutableStateOf(88.dp) }
+    val smoothHeaderHeight by animateDpAsState(
+        headerHeightDp,
+        spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "Library header height",
+    )
+    val dockBottom = LocalDockBottomInset.current
+    val bottomChromeHeight by animateDpAsState(
+        if (managing) manageBarHeightDp else (dockBottom - 16.dp).coerceAtLeast(0.dp),
+        spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "Library bottom chrome height",
+    )
+
+    val visible = remember(cards, filter, search, managing, pausedOnly) {
         val query = search.trim()
         cards.filter { card ->
-            val answer = card.result.explanation
             (!managing || !pausedOnly || card.archived) &&
                 (filter.language == null || card.result.langGroup == filter.language) &&
-                (kind == null || card.result.subType.libraryKind == kind) &&
-                (listOf(card.result.input.text, card.result.input.context, answer.answerEn, answer.meaningZh,
-                    answer.tag, answer.cefr, answer.frequency, answer.partOfSpeech,
-                    card.result.subType.zh, card.result.subType.en,
-                    card.result.langGroup.zh, card.result.langGroup.en,
-                    card.result.subType.libraryKind.label) +
-                    answer.wordAnalysis?.englishEquivalents.orEmpty().map { it.en })
-                    .any { it.contains(query, ignoreCase = true) }
+                (query.isEmpty() ||
+                    card.result.input.text.contains(query, ignoreCase = true) ||
+                    card.result.explanation.answerEn.contains(query, ignoreCase = true) ||
+                    card.result.listMeaning.contains(query, ignoreCase = true) ||
+                    card.note.orEmpty().contains(query, ignoreCase = true))
         }
     }
     val selection = remember(selectedIds) { selectedIds.toSet() }
@@ -325,148 +440,341 @@ internal fun LibraryPage(
     val allVisibleSelected = visibleIds.isNotEmpty() && selection.containsAll(visibleIds)
     val pausedCount = cards.count { it.archived }
     val groups = remember(visible) { visible.groupBy { localDay(it.savedAt) } }
+    val allCollapsed = accordion.areAllCollapsed(groups.keys)
+    val olderSelection = selectedCards.filter { it.result.explanation.analysisVersion < LookupSchemaVersion }
 
-    Column(modifier.fillMaxHeight()) {
-        Column(
-            Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                FlowRow(
-                    Modifier.padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PageTitle(tr("词库", "Library"))
-                    if (managing) Tag(tr("管理模式", "Manage mode"))
+    Box(
+        modifier.fillMaxHeight().imePadding()
+            .onGloballyPositioned { listOrigin.value = it.positionInRoot() },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxSize()
+                .drawWithContent {
+                    listLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(listLayer)
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (managing) {
-                        TextButton(
+                .edgeListFadeMask(
+                    topSolidHeight = smoothHeaderHeight,
+                    topFadeHeight = 30.dp,
+                    bottomSolidHeight = bottomChromeHeight,
+                    bottomFadeHeight = 32.dp,
+                ),
+            contentPadding = PaddingValues(
+                top = smoothHeaderHeight + 6.dp,
+                bottom = (if (managing) manageBarHeightDp else dockBottom) + 20.dp,
+            ),
+            state = libraryScroll,
+        ) {
+                if (visible.isEmpty()) item {
+                    Text(
+                        if (cards.isEmpty()) tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here.")
+                        else tr("当前筛选下暂无词句", "No cards match these filters"),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                groups.forEach { (day, entries) ->
+                    dateGroup(day, entries, accordion, SavedCard::id, horizontalPadding = 18.dp) { card ->
+                        LibraryRow(
+                            card = card,
+                            managing = managing,
+                            checked = card.id in selection,
+                            enabled = !managing || !working,
                             onClick = {
-                                val ids = if (allVisibleSelected) selection - visibleIds else selection + visibleIds
-                                selectedIds = ArrayList(ids)
+                                if (managing) {
+                                    val ids = if (card.id in selection) selection - card.id else selection + card.id
+                                    selectedIds = ArrayList(ids)
+                                } else {
+                                    detailId = card.id
+                                }
                             },
-                            enabled = visibleIds.isNotEmpty() && !working,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                        ) { Text(if (allVisibleSelected) tr("取消全选", "Deselect all") else tr("全选", "Select all")) }
-                        Button(onClick = { onManage(false) }) { Text(tr("完成", "Done")) }
-                    } else {
-                        OutlinedButton(
-                            onClick = { onManage(true) },
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            border = BorderStroke(1.dp, colors.outlineVariant),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = colors.surface.copy(alpha = 0.75f),
-                                contentColor = colors.onSurfaceVariant,
-                            ),
-                        ) { Text(tr("管理", "Manage")) }
-                        Button(onClick = onAdd, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                            Text(tr("+ 新增词句", "+ Add vocabulary"))
+                            onLongClick = {
+                                if (!managing && !working) {
+                                    focus.clearFocus()
+                                    keyboard?.hide()
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    selectedIds = arrayListOf(card.id)
+                                    onManage(true)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+
+            // Pure optical blur over scrolling cards — zero opaque overlay band, zero status-bar seam.
+            TopEdgeFadeOverlay(
+                listLayer = listLayer,
+                solidHeight = smoothHeaderHeight,
+                fadeHeight = 28.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
+            Column(
+                Modifier.align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        val measured = with(density) { size.height.toDp() }
+                        if (measured > 0.dp) headerHeightDp = measured
+                    }
+                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AnimatedContent(
+                        targetState = managing,
+                        modifier = Modifier.weight(1f),
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + slideInVertically(tween(220)) { if (targetState) -it / 5 else it / 5 }) togetherWith
+                                (fadeOut(tween(150)) + slideOutVertically(tween(150)) { if (targetState) it / 5 else -it / 5 })
+                        },
+                        label = "Library header bar",
+                    ) { isManaging ->
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (isManaging) {
+                                Text(
+                                    tr("已选 ${selectedCards.size}", "${selectedCards.size} selected"),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                PageTitle(tr("词库", "Library"))
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (isManaging) {
+                                    TextButton(
+                                        onClick = {
+                                            val ids = if (allVisibleSelected) selection - visibleIds else selection + visibleIds
+                                            selectedIds = ArrayList(ids)
+                                        },
+                                        enabled = visibleIds.isNotEmpty() && !working,
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                    ) { Text(if (allVisibleSelected) tr("取消全选", "Clear") else tr("全选", "All")) }
+                                    HeaderGlassPillButton(
+                                        label = tr("完成", "Done"),
+                                        backdropLayer = listLayer,
+                                        backdropOrigin = { listOrigin.value },
+                                        onClick = { onManage(false) },
+                                    )
+                                } else {
+                                    if (cards.isNotEmpty()) {
+                                        SearchIconGlassButton(
+                                            active = searchOpen || search.isNotBlank(),
+                                            label = tr("搜索词库", "Search library"),
+                                            backdropLayer = listLayer,
+                                            backdropOrigin = { listOrigin.value },
+                                            onClick = {
+                                                if (searchOpen) {
+                                                    search = ""
+                                                    searchOpen = false
+                                                    focus.clearFocus()
+                                                    keyboard?.hide()
+                                                } else {
+                                                    searchOpen = true
+                                                }
+                                            },
+                                        )
+                                        HeaderGlassPillButton(
+                                            label = tr("管理", "Manage"),
+                                            backdropLayer = listLayer,
+                                            backdropOrigin = { listOrigin.value },
+                                            onClick = {
+                                                focus.clearFocus()
+                                                keyboard?.hide()
+                                                onManage(true)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
-            if (managing) {
-                LibraryOverview(cards, pausedCount)
-            } else {
-                SearchField(search, { search = it }, tr("搜索词句、释义或标签", "Search words, meanings, or tags"),
-                    clearable = true)
-            }
-            LibraryFilters(filter, { filter = it }, kind, { kind = it })
-            if (managing) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("已选 ${selectedCards.size} 张 · 共 ${cards.size} 张", "${selectedCards.size} selected · ${cards.size} total"),
-                        Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ChoicePill(tr("仅看已暂停 ($pausedCount)", "Paused only ($pausedCount)"), pausedOnly) {
-                        pausedOnly = !pausedOnly
+                    // Keep Collapse/Expand all permanently anchored in BOTH normal & manage modes!
+                    if (groups.isNotEmpty()) {
+                        FoldAllGlassButton(
+                            allCollapsed = allCollapsed,
+                            backdropLayer = listLayer,
+                            backdropOrigin = { listOrigin.value },
+                            onClick = { accordion.toggleAll(groups.keys) },
+                        )
                     }
                 }
-            }
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (visible.isEmpty()) item {
-                Text(if (cards.isEmpty()) tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here.")
-                    else tr("当前筛选下暂无词句", "No cards match these filters"),
-                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
-            groups.forEach { (day, entries) ->
-                val dayKey = day.toString()
-                val expanded = dayKey !in collapsedDates
-                item(key = "library-$dayKey") {
-                    DateGroupHeading(day, entries.size, expanded = expanded) {
-                        collapsedDates = ArrayList(if (expanded) collapsedDates + dayKey else collapsedDates - dayKey)
-                    }
+
+                // Keep language filter steady across normal/manage transitions so cards stay pinned under thumb on long-press.
+                LibraryLanguageFilter(
+                    filter = filter,
+                    onFilter = {
+                        filter = it
+                        libraryScroll.requestScrollToItem(0)
+                    },
+                    backdropLayer = listLayer,
+                    backdropOrigin = { listOrigin.value },
+                )
+
+                // Compact search expands smoothly only when tapping the magnifying glass icon.
+                AnimatedVisibility(
+                    visible = searchOpen,
+                    enter = expandVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 420f)) + fadeOut(tween(150)),
+                ) {
+                    SearchField(
+                        value = search,
+                        onChange = { search = it },
+                        label = tr("搜索词库", "Search library"),
+                        clearable = true,
+                        focusRequester = searchFocus,
+                        onClose = {
+                            search = ""
+                            searchOpen = false
+                            focus.clearFocus()
+                            keyboard?.hide()
+                        },
+                        backdropLayer = listLayer,
+                        backdropOrigin = { listOrigin.value },
+                    )
                 }
-                if (expanded) {
-                    items(entries, key = SavedCard::id) { card ->
-                        LibraryRow(card, checked = if (managing) card.id in selection else null, enabled = !managing || !working) {
-                            if (managing) {
-                                val ids = if (card.id in selection) selection - card.id else selection + card.id
-                                selectedIds = ArrayList(ids)
-                            } else {
-                                detailId = card.id
+
+                AnimatedVisibility(
+                    visible = managing && (pausedCount > 0 || olderSelection.isNotEmpty()),
+                    enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)) + fadeOut(tween(140)),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (pausedCount > 0) {
+                            ChoicePill(tr("已暂停 ($pausedCount)", "Paused ($pausedCount)"), pausedOnly) {
+                                pausedOnly = !pausedOnly
+                            }
+                        }
+                        if (olderSelection.isNotEmpty()) {
+                            OutlinedButton(
+                                enabled = !working,
+                                shape = CircleShape,
+                                onClick = { onRefresh(olderSelection.map(SavedCard::id)) },
+                            ) {
+                                Text(tr("更新所选旧解析 (${olderSelection.size})", "Update older (${olderSelection.size})"))
                             }
                         }
                     }
                 }
             }
-        }
-        if (managing) FrostedCard(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp), radius = 24) {
-            Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalButton(
-                    onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("暂停复习", "Pause")) }
-                FilledTonalButton(
-                    onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("恢复复习", "Resume")) }
-                FilledTonalButton(
-                    onClick = { confirmDelete = true },
-                    modifier = Modifier.weight(1f), enabled = !working && selectedCards.isNotEmpty(),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) { Text(tr("删除", "Delete")) }
+
+        // Symmetric bottom progressive optical blur veil so cards dissolve smoothly beneath the bottom bar/dock.
+        BottomEdgeFadeOverlay(
+            listLayer = listLayer,
+            listOrigin = { listOrigin.value },
+            solidHeight = bottomChromeHeight,
+            fadeHeight = 32.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+
+        AnimatedVisibility(
+            visible = managing,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            enter = slideInVertically(spring(dampingRatio = 0.84f, stiffness = 360f)) { it / 2 } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .onSizeChanged { size ->
+                        val measured = with(density) { size.height.toDp() }
+                        if (measured > 0.dp) manageBarHeightDp = measured
+                    }
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (refreshProgress != null) {
+                    val (current, total) = refreshProgress
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        Text(tr("正在更新 $current / $total", "Updating $current / $total"))
+                        LinearProgressIndicator(progress = { (current - 1f) / total }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                LiquidGlassBackdrop(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    cornerRadius = 24.dp,
+                    variant = GlassVariant.CHROME,
+                    useSceneBackdrop = false,
+                    customBackdrop = listLayer,
+                    customBackdropOrigin = { listOrigin.value },
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilledTonalButton(
+                            onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
+                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text(tr("暂停", "Pause")) }
+                        FilledTonalButton(
+                            onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
+                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text(tr("恢复", "Resume")) }
+                        FilledTonalButton(
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.isNotEmpty(),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                        ) { Text(tr("删除", "Delete")) }
+                    }
+                }
             }
         }
     }
-    cards.firstOrNull { it.id == detailId }?.let { card ->
-        key(card.id) { LibraryDetail(card, onLookup) { detailId = null } }
+
+    cards.firstOrNull { active && !managing && it.id == detailId }?.let { card ->
+        key(card.id) {
+            LibraryDetail(card, { input -> detailId = null; onLookup(input) },
+                working = working, onSaveNote = { onSaveNote(card.id, it) },
+                onRefresh = { onRefresh(listOf(card.id)) }) { detailId = null }
+        }
     }
-    if (confirmDelete) AlertDialog(
-        onDismissRequest = { confirmDelete = false },
-        title = { Text(tr("删除选中的卡片？", "Delete selected cards?")) },
-        text = { Text(tr("确定删除选中的 ${selectedCards.size} 张复习卡？这些卡片的学习进度将一并删除。",
-            "Delete ${selectedCards.size} selected cards and their review progress?")) },
-        confirmButton = {
-            TextButton(enabled = !working && selectedCards.isNotEmpty(), onClick = {
-                onDelete(selectedCards.map { it.id })
-                selectedIds = arrayListOf()
-                confirmDelete = false
-            }) { Text(tr("删除", "Delete"), color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("取消", "Cancel")) } },
-    )
+
+    if (active && managing && confirmDelete) {
+        LexiGlassDialog(
+            title = tr("删除选中的卡片？", "Delete selected cards?"),
+            subtitle = tr(
+                "确定删除选中的 ${selectedCards.size} 张复习卡？这些卡片的学习进度将一并删除。",
+                "Delete ${selectedCards.size} selected cards and their review progress?",
+            ),
+            onDismiss = { confirmDelete = false },
+            actions = { close ->
+                GlassSecondaryPillButton(tr("取消", "Cancel"), onClick = close)
+                GlassDangerPillButton(
+                    label = tr("删除", "Delete"),
+                    enabled = !working && selectedCards.isNotEmpty(),
+                    onClick = {
+                        onDelete(selectedCards.map { it.id })
+                        selectedIds = arrayListOf()
+                        close()
+                    },
+                )
+            },
+        )
+    }
 }
 
 private val LibrarySubType.libraryKind: ContentKind
@@ -477,168 +785,162 @@ private val LibrarySubType.libraryKind: ContentKind
     }
 
 @Composable
-private fun LibraryFilters(
-    filter: LibraryFilter, onFilter: (LibraryFilter) -> Unit, kind: ContentKind?, onKind: (ContentKind?) -> Unit,
+private fun LibraryLanguageFilter(
+    filter: LibraryFilter,
+    onFilter: (LibraryFilter) -> Unit,
+    backdropLayer: GraphicsLayer,
+    backdropOrigin: () -> Offset,
 ) {
-    val colors = MaterialTheme.colorScheme
-    FrostedCard(Modifier.fillMaxWidth(), radius = 26) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).selectableGroup()) {
-            val gap = 4.dp
-            val choices = LibraryFilter.entries
-            val tabWidth = (maxWidth - gap * (choices.size - 1)) / choices.size
-            val offset = animateDpAsState(
-                (tabWidth + gap) * filter.ordinal,
-                spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-                label = "Library language indicator",
-            )
-            Box(Modifier.matchParentSize()) {
-                Box(
-                    Modifier.offset { IntOffset(offset.value.roundToPx(), 0) }
-                        .width(tabWidth).fillMaxHeight().background(colors.primaryContainer, CircleShape),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                choices.forEach { choice ->
-                    val selected = choice == filter
-                    val textColor by animateColorAsState(
-                        if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                        label = "Library language text color",
-                    )
-                    Box(
-                        Modifier.weight(1f).heightIn(min = 42.dp).clip(CircleShape)
-                            .selectable(selected, role = Role.Tab, onClick = { onFilter(choice) })
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(tr(choice.zh, choice.en), style = MaterialTheme.typography.labelLarge, color = textColor)
-                    }
-                }
-            }
-        }
-    }
-    LibraryTypeFilters(kind, onKind)
+    val choices = LibraryFilter.entries
+    LiquidSelector(
+        labels = choices.map { tr(it.zh, it.en) },
+        selectedIndex = filter.ordinal,
+        onSelect = { onFilter(choices[it]) },
+        style = SelectorStyle.SECTION,
+        backdropLayer = backdropLayer,
+        backdropOrigin = backdropOrigin,
+    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LibraryTypeFilters(kind: ContentKind?, onKind: (ContentKind?) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val chipBounds = remember { mutableStateMapOf<ContentKind?, Rect>() }
-    val target = chipBounds[kind]
-    val indicator = if (target != null) animateRectAsState(
-        target,
-        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "Library type indicator",
-    ) else null
-    FlowRow(
-        Modifier.fillMaxWidth().selectableGroup().drawBehind {
-            chipBounds.values.forEach { chip ->
-                val corner = CornerRadius(chip.height / 2f)
-                drawRoundRect(colors.surface.copy(alpha = 0.75f), chip.topLeft, chip.size, corner)
-                drawRoundRect(colors.outlineVariant, chip.topLeft, chip.size, corner, style = Stroke(1.dp.toPx()))
-            }
-            indicator?.value?.let { pill ->
-                drawRoundRect(colors.primaryContainer, pill.topLeft, pill.size, CornerRadius(pill.height / 2f))
-            }
-        },
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        (listOf(null) + ContentKind.entries).forEach { type ->
-            val selected = kind == type
-            val textColor by animateColorAsState(
-                if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
-                label = "Library type text color",
-            )
-            Box(
-                Modifier.onGloballyPositioned { coordinates ->
-                    chipBounds[type] = Rect(coordinates.positionInParent(), coordinates.size.toSize())
-                }.heightIn(min = 36.dp).clip(CircleShape)
-                    .selectable(selected, role = Role.Tab, onClick = { onKind(type) })
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(type?.display() ?: tr("全部类型", "All types"),
-                    style = MaterialTheme.typography.labelLarge, color = textColor,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LibraryOverview(cards: List<SavedCard>, paused: Int) {
-    val colors = MaterialTheme.colorScheme
-    val english = cards.count { it.result.langGroup == LibraryLanguage.EN }
-    val chinese = cards.size - english
-    val kinds = remember(cards) { cards.groupingBy { it.result.subType.libraryKind }.eachCount() }
-    FoldingCard(tr("词库概况", "Library overview"), radius = 18) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Tag(tr("复习中 ${cards.size - paused}", "Active ${cards.size - paused}"))
-                Tag(tr("已暂停 $paused", "Paused $paused"))
-            }
-            Row(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(colors.surfaceVariant)) {
-                if (english > 0) Box(Modifier.weight(english.toFloat()).fillMaxHeight().background(colors.primary))
-                if (chinese > 0) Box(Modifier.weight(chinese.toFloat()).fillMaxHeight().background(colors.tertiary))
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(tr("英文 $english", "English $english"), style = MaterialTheme.typography.labelSmall)
-                Text(tr("中文 $chinese", "Chinese $chinese"), style = MaterialTheme.typography.labelSmall)
-                ContentKind.entries.forEach { kind ->
-                    Text("${kind.display(plural = true)} ${kinds[kind] ?: 0}", style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LibraryRow(card: SavedCard, checked: Boolean?, enabled: Boolean, onClick: () -> Unit) {
+private fun LibraryRow(
+    card: SavedCard,
+    managing: Boolean,
+    checked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     val answer = card.result.explanation
     val chinese = card.result.langGroup == LibraryLanguage.ZH
     val colors = MaterialTheme.colorScheme
     val meaning = remember(card.result) { card.result.listMeaning }
     val dot = when (card.result.subType.libraryKind) {
-        ContentKind.WORD -> Color(0xFF1A73E8)
+        ContentKind.WORD -> Color(0xFF0066CC)
         ContentKind.PHRASE -> Color(0xFF8B5CF6)
         ContentKind.SENTENCE -> Color(0xFF10B981)
     }
-    val interaction = if (checked == null) Modifier.clickable(onClickLabel = tr("查看详情", "Open details"), onClick = onClick)
-    else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
-    FrostedCard(Modifier.fillMaxWidth(), radius = 18) {
-        Row(Modifier.fillMaxWidth().then(interaction).background(when {
-            checked == true -> colors.primaryContainer.copy(alpha = 0.6f)
+    val rowBg by animateColorAsState(
+        when {
+            managing && checked -> colors.primaryContainer.copy(alpha = 0.56f)
             card.archived -> colors.surfaceVariant.copy(alpha = 0.43f)
             else -> Color.Transparent
-        }).padding(horizontal = 13.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (checked != null) RadioButton(selected = checked, onClick = null, enabled = enabled)
-            Box(Modifier.size(8.dp).background(if (card.archived) colors.outline else dot, CircleShape))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(if (chinese) card.result.chineseHeadword else answer.answerEn,
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(meaning, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+        },
+        tween(200),
+        label = "Library row selection tint",
+    )
+    val interaction = if (!managing) {
+        Modifier.combinedClickable(
+            onClickLabel = tr("查看详情", "Open details"),
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier.toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onClick() })
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .then(interaction)
+            .background(rowBg)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedVisibility(
+            visible = managing,
+            enter = expandHorizontally(spring(dampingRatio = 0.84f, stiffness = 400f), expandFrom = Alignment.Start) +
+                fadeIn(tween(200)),
+            exit = shrinkHorizontally(spring(dampingRatio = 0.88f, stiffness = 440f), shrinkTowards = Alignment.Start) +
+                fadeOut(tween(150)),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                Spacer(Modifier.width(10.dp))
             }
-            if (card.archived) Tag(tr("已暂停", "Paused"))
+        }
+        Box(Modifier.size(8.dp).background(if (card.archived) colors.outline else dot, CircleShape))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (chinese) card.result.chineseHeadword else answer.answerEn,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(meaning, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (card.archived) {
+            Spacer(Modifier.width(8.dp))
+            Tag(tr("已暂停", "Paused"))
         }
     }
 }
 
 @Composable
+internal fun NoteEditorGlassDialog(
+    initialNote: String?,
+    working: Boolean,
+    willAutoSaveToLibrary: Boolean = false,
+    onSave: (String) -> Unit,
+    onDelete: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+) {
+    var field by remember(initialNote) {
+        val text = initialNote.orEmpty()
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
+    LexiGlassDialog(
+        title = if (initialNote.isNullOrBlank()) tr("批注", "Note") else tr("编辑批注", "Edit note"),
+        subtitle = if (willAutoSaveToLibrary) tr("保存时同步加入词库", "Saved with this entry to your library") else null,
+        onDismiss = onDismiss,
+        content = { close ->
+            OutlinedTextField(
+                value = field,
+                onValueChange = { next ->
+                    if (next.text.length <= MaxCardNoteLength || next.text.length < field.text.length) {
+                        field = next
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(16.dp),
+            )
+            if (!initialNote.isNullOrBlank() && onDelete != null) {
+                TextButton(
+                    enabled = !working,
+                    onClick = {
+                        onDelete()
+                        close()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text(tr("删除批注", "Delete note")) }
+            }
+        },
+        actions = { close ->
+            GlassSecondaryPillButton(tr("取消", "Cancel"), onClick = close)
+            GlassPrimaryPillButton(
+                label = tr("保存", "Save"),
+                enabled = !working && field.text.isNotBlank(),
+                onClick = {
+                    onSave(field.text)
+                    close()
+                },
+            )
+        },
+    )
+}
+
+@Composable
 private fun LibraryDetail(
     card: SavedCard, onLookup: (LookupInput) -> Unit,
-    fullExplanation: Boolean = false, onDismiss: () -> Unit,
+    fullExplanation: Boolean = false, working: Boolean = false,
+    onSaveNote: ((String) -> Unit)? = null, onRefresh: (() -> Unit)? = null, onDismiss: () -> Unit,
 ) {
     val answer = card.result.explanation
     val schedule = card.schedule
     val english = LocalAppearance.current.english
     val stability = String.format(if (english) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE, "%.2f", schedule.stability)
     val difficulty = String.format(Locale.ROOT, "%.1f", schedule.difficulty)
+    var editNote by rememberSaveable { mutableStateOf(false) }
     LexiSheet(
         when {
             fullExplanation -> tr("词句详情", "Vocabulary details")
@@ -661,12 +963,29 @@ private fun LibraryDetail(
                     ResultPhonetics(answer)
                     CoreMeaning(answer)
                     Examples(answer.examples, onLookup)
-                    LinkedNotes(tr("常见搭配", "Common collocations"), answer.collocations)
+                    LinkedNotes(tr("常见搭配", "Common collocations"), answer.collocations, onLookup)
                     Note(tr("用法解析", "Usage"), answer.usageEn)
                     Note(tr("语法骨架", "Grammar pattern"), answer.grammar)
                 }
             }
-            HorizontalDivider()
+            if (onSaveNote != null) {
+                card.note?.let { Note(tr("个人批注", "Personal note"), it) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassSecondaryPillButton(
+                        label = if (card.note == null) tr("添加批注", "Add note") else tr("编辑批注", "Edit note"),
+                        enabled = !working,
+                        onClick = { editNote = true },
+                    )
+                    if (onRefresh != null && answer.analysisVersion < LookupSchemaVersion) {
+                        GlassSecondaryPillButton(
+                            label = tr("更新解析", "Update analysis"),
+                            enabled = !working,
+                            onClick = onRefresh,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = LocalLexiGlass.current.divider)
             SectionTitle(tr("FSRS 记忆状态", "FSRS memory state"))
             val phase = when (schedule.phase) {
                 ReviewPhase.NEW -> tr("新卡", "New")
@@ -681,24 +1000,50 @@ private fun LibraryDetail(
                 Text(tr("稳定度 $stability 天 · 难度 $difficulty", "Stability $stability days · Difficulty $difficulty"))
             }
             schedule.lastReviewAt?.let { Text(tr("上次复习  ", "Last review  ") + formatDate(it)) }
-            Text(tr("到期时间  ", "Due  ") + formatDate(schedule.dueAt))
+            if (fullExplanation) Text(tr("到期时间  ", "Due  ") + formatDate(schedule.dueAt))
             Spacer(Modifier.height(8.dp))
         }
+    }
+    if (editNote && onSaveNote != null) {
+        NoteEditorGlassDialog(
+            initialNote = card.note,
+            working = working,
+            onSave = { onSaveNote(it) },
+            onDelete = { onSaveNote("") },
+            onDismiss = { editNote = false },
+        )
     }
 }
 
 @Composable
 internal fun ChoicePill(label: String, selected: Boolean, onClick: () -> Unit) {
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
     FilterChip(
-        selected = selected, onClick = onClick, label = { Text(label) }, shape = CircleShape,
+        selected = selected,
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = Modifier.liquidPress(interaction, pressedScale = 0.96f),
+        label = { Text(label) },
+        shape = CircleShape,
         colors = FilterChipDefaults.filterChipColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+            containerColor = glass.insetFill,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
         ),
-        border = BorderStroke(1.dp, if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant),
+        border = null,
     )
 }
 
 private val SavedCard.usesExpression: Boolean
-    get() = result.explanation.intent == LookupIntent.EXPRESS
+    get() = when {
+        result.explanation.intent == LookupIntent.EXPRESS -> true
+        result.langGroup == LibraryLanguage.ZH -> true
+        result.explanation.englishSentence != null -> schedule.reviews % 2 == 1
+        result.explanation.wordAnalysis != null -> {
+            val cloze = result.explanation.wordAnalysis.reviewCardSummary.expressionClozeEn
+            schedule.reviews % 2 == 1 && cloze.isNotBlank()
+        }
+        else -> false
+    }

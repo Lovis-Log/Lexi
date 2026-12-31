@@ -1,1112 +1,447 @@
-function applyLexiCopy(root, language) {
-  const dict = lexiCopy[language];
-  root.querySelectorAll('[data-i18n], [data-label], [data-placeholder], [data-alt]').forEach((element) => {
-    const { i18n, label, placeholder, alt } = element.dataset;
-    if (i18n) {
-      if (i18n === 'heroTitle' || i18n === 'heroDesc') element.innerHTML = dict[i18n];
-      else element.textContent = dict[i18n];
-    }
-    if (label) element.setAttribute('aria-label', dict[label]);
-    if (placeholder) element.placeholder = dict[placeholder];
-    if (alt) element.alt = dict[alt];
-  });
-}
+"use strict";
 
+// The interactive sample only reads these entries. Edits last until the page closes.
 const lexiPhone = (() => {
-  const $ = (id) => document.getElementById(id);
-  const screen = $('deviceScreen');
-  const content = screen.querySelector('.app-content');
-  const query = $('phoneQueryInput');
-  const context = $('phoneCtxInput');
-  const resultCard = $('lookupResultCard');
-  const library = $('libItemsContainer');
-  const saved = [
-    { term: 'resilient', definition: '有韧性的；能迅速恢复的', type: 'word' },
-    { term: 'sleep on it', definition: '把决定留到明天再想', type: 'phrase' },
-    { term: 'We need to iron out the details.', definition: '我们需要把细节问题解决好。', type: 'sentence' },
-    { term: '洗发水', definition: 'shampoo', type: 'zh_vocab' }
+  const entries = [
+    ["tacit", "心照不宣", "/ˈtæs.ɪt/", "They reached a tacit agreement.", "他们达成了心照不宣的默契。", "adj.", "understood without being said"],
+    ["serendipity", "意外之喜", "/ˌser.ənˈdɪp.ə.ti/", "We met by pure serendipity.", "我们的相遇纯属机缘巧合。", "n.", "a happy accident"],
+    ["serene", "宁静的", "/səˈriːn/", "The lake was serene at dawn.", "清晨的湖面很宁静。", "adj.", "calm and peaceful"],
+    ["in passing", "顺口提起", "/ɪn ˈpæs.ɪŋ/", "She mentioned it in passing.", "她顺口提了一句。", "phr.", "briefly, as an aside"],
+    ["linger", "流连", "/ˈlɪŋ.ɡər/", "We lingered by the shore.", "我们在岸边流连。", "v.", "to stay a little longer"],
+    ["glimpse", "一瞥", "/ɡlɪmps/", "I caught a glimpse of the sea.", "我瞥见了大海。", "n.", "a brief look"],
+    ["subtle", "微妙的", "/ˈsʌt.əl/", "I heard a subtle change in her voice.", "我听出她的声音有了微妙的变化。", "adj.", "hard to notice"],
+    ["resonate", "引起共鸣", "/ˈrez.ə.neɪt/", "Her words resonated with me.", "她的话让我深有共鸣。", "v.", "to touch someone deeply"],
+    ["unspoken understanding", "默契", "/ʌnˈspəʊ.kən ˌʌn.dəˈstæn.dɪŋ/", "There was an unspoken understanding between them.", "他们之间有种心照不宣的默契。", "phr.", "an agreement without words"]
   ];
-  const translations = {
-    'They argued but soon made up.': '他们吵了一架，但很快就和好了。',
-    "Let's sleep on it tonight.": '我们今晚想一想，明天再决定吧。',
-    'We need to iron out the details.': '我们需要把细节问题解决好。',
-    'She is remarkably resilient.': '她适应力很强。'
+  const phone = document.querySelector("#phone");
+  const app = phone.querySelector("#app");
+  const dock = phone.querySelector(".dock");
+  const tabs = ["history", "review", "search", "library", "settings"];
+  const saved = new Map([[4,2],[5,2],[7,1],[6,1],[3,1],[2,0],[1,0],[0,0]]);
+  const history = new Map([[6,1],[5,1],[3,0],[1,0],[0,0]]);
+  const chinese = new Set([0,4,7]);
+  const notes = new Map();
+  const selected = new Set();
+  const folded = new Set();
+  let t, lang, view = "result", current = 0, previous = "search";
+  let term = "心照不宣", context = "", showContext = false, editing = false, draft = "";
+  let managing = false, finding = false, filter = "all", query = "";
+  let queue = [], flipped = false;
+
+  const icon = name => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
+  const button = (action, label = action, content = t[label]) =>
+    `<button data-action="${action}" aria-label="${t[label]}">${content}</button>`;
+  const pair = id => chinese.has(id) ? [entries[id][1], entries[id][0]] : entries[id].slice(0,2);
+  const matches = (id, input) => entries[id].slice(0,2).some(s => s.includes(input.trim().toLowerCase()));
+  const row = id => {
+    const [word, meaning] = pair(id);
+    return `<button data-id="${id}"><b>${word}</b><span>${meaning}</span></button>`;
   };
-  const typeKeys = {word:'tagWord', phrase:'tagPhrase', sentence:'libSent', zh_vocab:'zhVocab', zh_idiom:'zhIdiom', zh_sentence:'libSent'};
-  function day(offset) {
+
+  function openWord(id) {
+    if (view !== "result") previous = view === "photo" ? "search" : view;
+    if (view === "search" || view === "result") {
+      if (term.trim()) {
+        if (/[\u3400-\u9fff]/u.test(term)) chinese.add(id);
+        else chinese.delete(id);
+      }
+    } else showContext = false;
+    current = id;
+    term = pair(id)[0];
+    history.delete(id);
+    history.set(id, 0);
+    editing = false;
+    go("result");
+  }
+
+  function lookup() {
+    const result = view === "result";
+    app.innerHTML = `${result ? button("back","back",icon("back")+t.back) : '<div class="wordmark">Lexi</div>'}
+      <div class="field">
+        ${button("submit","search",icon("search"))}
+        <input aria-label="${t.search}" maxlength="64" autocomplete="off" spellcheck="false" enterkeyhint="search">
+        ${button("clear","clear",icon("close"))}${button("options","more",icon("more"))}
+      </div>
+      <div class="options glass" hidden>
+        ${button("context",showContext ? "hideContext" : "context")}${button("photo")}
+      </div>
+      <textarea class="context glass" maxlength="180" aria-label="${t.context}" hidden></textarea>
+      <div class="suggestions glass" hidden></div>
+      <div class="content"></div>`;
+    const field = app.querySelector("input");
+    const list = app.querySelector(".suggestions");
+    const content = app.querySelector(".content");
+    const extra = app.querySelector(".context");
+    const clear = app.querySelector('[data-action="clear"]');
+    extra.value = context;
+    extra.hidden = !showContext;
+    extra.oninput = () => { context = extra.value; };
+    field.value = term;
+    clear.hidden = !term;
+    function suggest() {
+      term = field.value;
+      clear.hidden = !term;
+      app.querySelector(".options").hidden = true;
+      app.classList.add("typing");
+      const ids = entries.map((_,i) => i).filter(i => matches(i,term));
+      list.hidden = false;
+      content.hidden = true;
+      list.innerHTML = (ids.length && term ? "" : `<small>${t.examples}</small>`) +
+        (ids.length ? ids : [0,1,2]).slice(0,5).map(row).join("");
+      list.dataset.first = ids[0] ?? "";
+    }
+    field.oninput = field.onfocus = suggest;
+    field.onkeydown = e => {
+      if (e.key === "Enter" && !e.isComposing) actions.submit();
+      if (e.key === "Escape") go("search");
+    };
+    if (result) showResult(content);
+    else if (history.size) content.innerHTML = `<details class="recent glass">
+      <summary>${t.recent}${icon("down")}</summary>${[...history.keys()].reverse().map(row).join("")}</details>`;
+  }
+
+  function showResult(content) {
+    const [word,zh,ipa,example,translation,pos,gloss] = entries[current];
+    const starred = saved.has(current);
+    const label = starred ? "unstar" : "star";
+    content.innerHTML = `<article class="sheet glass">
+        <div class="entry"><b>${word}</b>${button("bookmark",label,icon("star"))}</div>
+        <small>${ipa}</small>
+        <div class="definition"><small>${pos}</small> ${zh}</div>
+        <div class="gloss">${gloss}</div>
+        <div class="sentence"><small>${t.sentence}</small>${example.replace(word,"<strong>"+word+"</strong>")}
+          <div>${translation}</div>
+        </div>
+      </article>
+      <div class="notes glass">${editing ?
+        `<textarea maxlength="180" aria-label="${t.note}"></textarea>${button("save")}` :
+        button("edit","note",icon("note")+"<span></span>")}</div>`;
+    content.querySelector('[data-action="bookmark"]').setAttribute("aria-pressed",starred);
+    if (editing) {
+      const editor = content.querySelector("textarea");
+      editor.value = draft;
+      editor.oninput = () => { draft = editor.value; };
+      editor.focus();
+    } else content.querySelector(".notes span").textContent = notes.get(current) || t.note;
+  }
+
+  function dateTitle(day) {
     const date = new Date();
-    date.setDate(date.getDate() + offset);
-    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2,'0') + '-' + String(date.getDate()).padStart(2,'0');
+    date.setDate(date.getDate()-day);
+    const stamp = date.toLocaleDateString(lang === "zh" ? "zh-CN" : "en-US", {month:"short", day:"numeric"});
+    return day > 1 ? stamp : (day ? t.yesterday : t.today) + " · " + stamp;
   }
-  saved.forEach((item, index) => { item.date = day(index < 2 ? 0 : -1); });
-  const history = Object.keys(lookupSamples).map((term, index) => ({term, context: '', date:day(index < 2 ? 0 : -1)}));
-  const historyDays = new Set();
-  const libraryDays = new Set();
-  const linked = new Map();
-  for (const [sentence, sample] of Object.entries(lookupSamples)) {
-    linked.set(sample.headword, {title:sample.headword, definition:sample.meaning, ipa:sample.ipa, example:sentence});
-    for (const part of sample.parts) {
-      if (part.term && !linked.has(part.term)) linked.set(part.term, {title:part.term, definition:part.meaning, ipa:part.ipa, example:sentence});
+
+  function collection() {
+    const library = view === "library";
+    const filters = ["all","english","chinese"].map(key =>
+      `<button data-filter="${key}" aria-pressed="${filter === key}">${t[key]}</button>`).join("");
+    app.innerHTML = `<div class="app-title">${t[view]}<div class="tools">
+      ${button("find","find"+view,icon("search"))}
+      ${button("manage")}
+      ${library ? button("fold","collapse",icon("fold")) : ""}
+    </div></div>
+    ${library ? '<div class="segmented">'+filters+'</div>' : ""}
+    <div class="finder"><div><input type="search" aria-label="${t["find"+view]}" autocomplete="off"></div></div>
+    <div class="list"></div>
+    <div class="batch glass" hidden>${button("select")}${button("remove")}</div>`;
+    const input = app.querySelector("input");
+    input.value = query;
+    input.oninput = () => { query = input.value; updateList(); };
+    app.querySelector(".finder").classList.toggle("open",finding);
+    input.disabled = !finding;
+    app.querySelector('[data-action="find"]').setAttribute("aria-expanded",finding);
+    updateList();
+  }
+
+  function updateList() {
+    const items = view === "library" ? saved : history;
+    const byDay = new Map();
+    for (const [id,day] of [...items].reverse()) {
+      if (!matches(id,query) || (filter !== "all" && (filter === "chinese") !== chinese.has(id))) continue;
+      if (!byDay.has(day)) byDay.set(day,[]);
+      byDay.get(day).push(id);
     }
-  }
-  linked.set('洗发水', {title:'洗发水', definition:'shampoo', ipa:'US /ʃæmˈpuː/ · UK /ʃæmˈpuː/', example:'I ran out of shampoo.'});
-
-  let language = 'zh';
-  let currentTab = 'lookup';
-  let lookup = null;
-  let filter = 'all';
-  let subtype = '';
-  let reviewed = 0;
-  let ota = 'idle';
-  let ocrIndex = 0;
-  const cards = [
-    {term:'sleep on it', mode:'express', front:'这件事我得再考虑一下，晚点回复你。', back:'Let me sleep on it and get back to you later.', note:'sleep on it · get back to sb'},
-    {term:'resilient', mode:'word', front:'resilient', back:'有韧性的；能迅速恢复的', note:'She is remarkably resilient.'},
-    {term:'We need to iron out the details.', mode:'express', front:'我们需要在周五前把细节问题敲定。', back:'We need to iron out the details before Friday.', note:'iron out · 消除分歧/解决'},
-    {term:'洗发水', mode:'express', front:'洗发水', back:'shampoo', note:'I ran out of shampoo.'}
-  ];
-  let queue = cards.slice();
-
-  const tr = (zh, en) => language === 'zh' ? zh : en;
-  const t = key => lexiCopy[language][key];
-  function element(tag, text, className) {
-    const node = document.createElement(tag);
-    if (text) node.textContent = text;
-    if (className) node.className = className;
-    return node;
+    app.querySelector(".list").innerHTML = [...byDay].map(([day,ids]) =>
+      `<button class="date" data-day="${day}">${dateTitle(day)}${icon("down")}</button>
+       <div class="group"><div class="glass">${ids.map(row).join("")}</div></div>`).join("") || t.none;
+    updateFolds();
+    updateSelection();
   }
 
-  function button(text, className, action) {
-    const node = element('button', text, className);
-    node.type = 'button';
-    node.addEventListener('click', action);
-    return node;
-  }
-
-  function selectControl(control, selector) {
-    screen.querySelectorAll(selector).forEach(other => {
-      const active = other === control;
-      other.classList.toggle('active', active);
-      other.setAttribute('aria-pressed', String(active));
-    });
-  }
-
-  function accordion(content, control = null, expanded = false) {
-    const panel = element('div', '', 'accordion-panel');
-    const clip = element('div', '', 'accordion-clip');
-    content.before(panel);
-    panel.append(clip);
-    clip.append(content);
-    function setOpen(open) {
-      panel.classList.toggle('open', open);
-      clip.inert = !open;
-      if (control) control.setAttribute('aria-expanded', String(open));
+  function updateFolds() {
+    const dates = [...app.querySelectorAll("[data-day]")];
+    for (const date of dates) {
+      const closed = folded.has(date.dataset.day);
+      date.setAttribute("aria-expanded",!closed);
+      date.nextElementSibling.inert = closed;
     }
-    setOpen(expanded);
-    return {setOpen, get open() { return panel.classList.contains('open'); }};
+    const toggle = app.querySelector('[data-action="fold"]');
+    if (!toggle) return;
+    const closed = dates.length && dates.every(date => folded.has(date.dataset.day));
+    toggle.disabled = !dates.length;
+    toggle.setAttribute("aria-label",closed ? t.expand : t.collapse);
+    toggle.innerHTML = icon(closed ? "expand" : "fold");
   }
 
-  const recentFold = accordion($('recentList'), $('toggleRecentBtn'));
-  const contextFold = accordion($('ctxInputWrap'), $('toggleCtxBtn'));
-  const limitFold = accordion($('dailyLimitOptions'), null, true);
-  const overviewFold = accordion($('libraryOverviewText'), $('libraryOverviewToggle'));
-  $('libraryOverviewToggle').addEventListener('click', () => overviewFold.setOpen(!overviewFold.open));
+  // Keep the scroll container and all rows mounted while selecting or holding.
+  function updateSelection() {
+    app.classList.toggle("managing",managing);
+    app.querySelector(".batch").hidden = !managing;
+    const manage = app.querySelector('[data-action="manage"]');
+    manage.textContent = managing ? t.done : t.manage;
+    manage.setAttribute("aria-label",manage.textContent);
+    let all = true;
+    for (const item of app.querySelectorAll("[data-id]")) {
+      const active = selected.has(+item.dataset.id);
+      if (!active) all = false;
+      if (managing) item.setAttribute("aria-pressed",active);
+      else item.removeAttribute("aria-pressed");
+    }
+    const choose = app.querySelector('[data-action="select"]');
+    choose.disabled = !app.querySelector("[data-id]");
+    choose.textContent = all && !choose.disabled ? t.deselect : t.select;
+    choose.setAttribute("aria-label",choose.textContent);
+    const remove = app.querySelector('[data-action="remove"]');
+    remove.disabled = !selected.size;
+    remove.textContent = t.remove+" ("+selected.size+")";
+    remove.setAttribute("aria-label",remove.textContent);
+  }
 
-  const nav = screen.querySelector('.floating-nav');
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  let view = 'lookup';
-  let transition = [];
-  let resultStack = [];
-  let historyManaging = false;
-  let libraryManaging = false;
-  let reviewEnabled = true;
-  const slideTiming = {duration:220,easing:'cubic-bezier(.2,0,0,1)'};
+  function review() {
+    app.innerHTML = `<div class="app-title">${t.review}<small>${saved.size-queue.length} / ${saved.size}</small></div>`;
+    if (!queue.length) {
+      app.innerHTML += saved.size ? `<p>${t.finished}</p>${button("again")}` : t.none;
+      return;
+    }
+    const [word, meaning] = pair(queue[0]);
+    app.innerHTML += `<button class="flash" data-action="turn" aria-pressed="${flipped}">
+      <span class="face"><b>${word}</b><small>${t.turn}</small></span>
+      <span class="face reverse"><b>${meaning}</b><small>${entries[queue[0]][3]}</small></span>
+    </button>
+    <div class="ratings" ${flipped ? "" : "hidden"}>${["forgot","unsure","got"].map(key => button(key)).join("")}</div>`;
+  }
 
-  function showView(next, reverse = false, animate = true) {
-    const from = $('panel-' + view);
-    const to = $('panel-' + next);
-    transition.forEach(animation => animation.cancel());
-    transition = [];
-    screen.querySelectorAll('.phone-panel').forEach(panel => {
-      panel.classList.toggle('active', panel === to);
-      panel.classList.remove('leaving');
-      panel.inert = panel !== to;
-    });
-    if (from !== to && animate && !reducedMotion.matches) {
-      const toward = reverse ? -100 : 100;
-      from.classList.add('leaving');
-      transition = [
-        from.animate([{transform:'translateX(0)'},{transform:'translateX(' + -toward + '%)'}], slideTiming),
-        to.animate([{transform:'translateX(' + toward + '%)'},{transform:'translateX(0)'}], slideTiming)
-      ];
-      transition[0].addEventListener('finish', () => from.classList.remove('leaving'), {once:true});
+  function rate(known) {
+    const id = queue.shift();
+    if (!known) queue.push(id);
+    flipped = false;
+    review();
+  }
+
+  function settings() {
+    const dark = phone.classList.contains("dark");
+    app.innerHTML = `<div class="app-title">${t.settings}</div>
+      <div class="sheet glass">${t.appearance}
+        <div class="segmented"><button data-action="light" aria-pressed="${!dark}">${t.light}</button>
+          <button data-action="dark" aria-pressed="${dark}">${t.dark}</button></div>
+        <small>Lexi v0.3.0</small>
+      </div>`;
+  }
+
+  function theme(value) {
+    phone.classList.toggle("dark",value === "dark");
+    document.querySelectorAll("[data-theme]").forEach(node => node.setAttribute("aria-pressed",node.dataset.theme === value));
+    if (view === "settings") settings();
+  }
+
+  function photo() {
+    app.innerHTML = `<div class="app-title">${t.photo}${button("search","close",icon("close"))}</div>
+      <button data-id="1" class="photo-text glass">We met by pure <mark>serendipity</mark>.</button>`;
+  }
+
+  const screens = {search:lookup, result:lookup, library:collection, history:collection, settings, review, photo};
+  function go(next) {
+    if (next !== view) {
+      managing = finding = false;
+      selected.clear();
+      folded.clear();
+      filter = "all";
+      query = "";
+    }
+    if (next === "review") {
+      queue = [...saved.keys()].reverse();
+      flipped = false;
+    }
+    if (next === "search") {
+      term = context = "";
+      showContext = false;
     }
     view = next;
-    screen.dataset.view = view;
-    screen.classList.toggle('managing-library', view === 'library' && libraryManaging);
+    render();
   }
 
-  function updateNav() {
-    const controls = [...nav.querySelectorAll('.phone-tab')].filter(control => !control.inert);
-    const current = controls.find(control => control.dataset.tab === currentTab);
-    selectControl(current, '.phone-tab');
-    screen.style.setProperty('--nav-active', controls.indexOf(current));
-    screen.style.setProperty('--nav-count', controls.length);
+  function render() {
+    const tab = tabs.includes(view) ? view : "search";
+    dock.dataset.tab = tab;
+    dock.querySelectorAll("button").forEach(node => node.setAttribute("aria-pressed",node.dataset.action === tab));
+    document.querySelectorAll("[data-scene]").forEach(node =>
+      node.setAttribute("aria-pressed",node.dataset.scene === view && (view !== "result" || !current)));
+    app.className = view;
+    screens[view]();
+    app.scrollTop = 0;
   }
 
-  function switchTab(tab, animate = true) {
-    if (tab === 'review' && !reviewEnabled) tab = 'lookup';
-    const old = currentTab;
-    currentTab = tab;
-    updateNav();
-    if (tab === 'lookup') resetHome();
-    else if (tab === 'library') setLibraryManage(false);
-    const order = ['lookup','review','library','settings'];
-    showView(tab, order.indexOf(tab) < order.indexOf(old), animate);
-  }
-  nav.querySelectorAll('.phone-tab').forEach(tab => tab.addEventListener('click', () => {
-    if (tab.dataset.tab === 'lookup' || tab.dataset.tab !== currentTab) switchTab(tab.dataset.tab);
-  }));
-
-  function readAloud(text) {
-    if (!('speechSynthesis' in window)) {
-      showLexiToast(tr('浏览器暂不支持朗读。', 'Speech is unavailable in this browser.'));
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(utterance);
-  }
-
-  function renderLookup() {
-    resultCard.replaceChildren();
-    resultCard.hidden = !lookup;
-    const spelling = $('spellingNotice');
-    spelling.hidden = !lookup?.original;
-    spelling.replaceChildren();
-    if (!lookup) return;
-    if (lookup.original) {
-      spelling.append(element('strong',tr('已为你改查「' + lookup.term + '」','Switched to “' + lookup.term + '”')),
-        button(tr('仍然搜索「' + lookup.original + '」','Search for “' + lookup.original + '” anyway'),'ctx-link',() => runLookup(lookup.original,lookup.context,false)));
-    }
-    if (!lookup.title) {
-      resultCard.append(element('p', t('noPreview')));
-      return;
-    }
-    const {term, title, definition, ipa, type, parts, example} = lookup;
-    resultCard.append(element('span', t(typeKeys[type]), 'result-tag'));
-    const header = element('div', '', 'result-heading');
-    const heading = element('h3');
-    if (parts) {
-      for (const part of parts) {
-        if (!part.term) heading.append(part.text);
-        else heading.append(button(part.text, part.className, () => runLookup(part.term, term)));
+  const actions = {
+    back: () => go(previous),
+    clear() {
+      const field = app.querySelector("input");
+      field.value = "";
+      field.focus();
+      field.oninput();
+    },
+    submit() {
+      const first = app.querySelector(".suggestions").dataset.first;
+      if (term.trim() && first !== undefined && first !== "") openWord(+first);
+      else app.querySelector("input").focus();
+    },
+    options() {
+      app.querySelector(".suggestions").hidden = true;
+      app.querySelector(".content").hidden = false;
+      app.classList.add("typing");
+      const menu = app.querySelector(".options");
+      menu.hidden = !menu.hidden;
+    },
+    context() {
+      showContext = !showContext;
+      lookup();
+      app.classList.add("typing");
+      if (showContext) app.querySelector(".context").focus();
+    },
+    photo: () => go("photo"),
+    bookmark() {
+      if (saved.has(current)) saved.delete(current);
+      else saved.set(current,0);
+      const star = app.querySelector('[data-action="bookmark"]');
+      star.setAttribute("aria-pressed",saved.has(current));
+      star.setAttribute("aria-label",saved.has(current) ? t.unstar : t.star);
+    },
+    edit() {
+      draft = notes.get(current) || "";
+      editing = true;
+      showResult(app.querySelector(".content"));
+    },
+    save() {
+      notes.set(current,draft.trim());
+      if (draft.trim() && !saved.has(current)) saved.set(current,0);
+      editing = false;
+      showResult(app.querySelector(".content"));
+    },
+    find() {
+      finding = !finding;
+      app.querySelector(".finder").classList.toggle("open",finding);
+      app.querySelector('[data-action="find"]').setAttribute("aria-expanded",finding);
+      const input = app.querySelector("input");
+      input.disabled = !finding;
+      if (finding) input.focus();
+      else {
+        input.value = query = "";
+        updateList();
       }
-    } else heading.textContent = title;
-    const savedAt = saved.findIndex(item => item.term === term && (item.context || '') === (lookup.context || ''));
-    const save = button(savedAt >= 0 ? tr('已加入 · 点击取消','Saved · Remove') : tr('+ 加入词库','+ Save'), 'lookup-btn-pill', () => {
-      if (savedAt >= 0) {
-        const [item] = saved.splice(savedAt,1);
-        removeFromQueue(item);
-      } else {
-        const item = {term, definition, type, example, context:lookup.context, date:day(0)};
-        saved.unshift(item);
-        queueNewItem(item);
+    },
+    manage() {
+      managing = !managing;
+      selected.clear();
+      updateSelection();
+    },
+    select() {
+      const ids = [...app.querySelectorAll("[data-id]")].map(item => +item.dataset.id);
+      const all = ids.every(id => selected.has(id));
+      ids.forEach(id => all ? selected.delete(id) : selected.add(id));
+      updateSelection();
+    },
+    remove() {
+      const items = view === "library" ? saved : history;
+      selected.forEach(id => items.delete(id));
+      actions.manage();
+      updateList();
+    },
+    fold() {
+      const days = [...app.querySelectorAll("[data-day]")].map(node => node.dataset.day);
+      if (days.every(day => folded.has(day))) folded.clear();
+      else days.forEach(day => folded.add(day));
+      updateFolds();
+    },
+    turn() {
+      flipped = !flipped;
+      app.querySelector(".flash").setAttribute("aria-pressed",flipped);
+      app.querySelector(".ratings").hidden = !flipped;
+    },
+    forgot: () => rate(false), unsure: () => rate(false), got: () => rate(true),
+    again: () => go("review"),
+    light: () => theme("light"), dark: () => theme("dark")
+  };
+
+  function toggleItem(id) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+    updateSelection();
+  }
+
+  let timer, origin, held;
+  function cancelHold() { clearTimeout(timer); origin = null; }
+  app.addEventListener("pointerdown", e => {
+    held = null;
+    const item = e.target.closest(".group button");
+    if (!item || e.button !== 0 || !e.isPrimary) return;
+    origin = [e.clientX,e.clientY];
+    timer = setTimeout(() => {
+      held = item;
+      managing = true;
+      toggleItem(+item.dataset.id);
+    }, 480);
+  });
+  app.addEventListener("pointermove", e => {
+    if (origin && Math.hypot(e.clientX-origin[0],e.clientY-origin[1]) > 8) cancelHold();
+  });
+  for (const name of ["pointerup","pointercancel","pointerleave"]) app.addEventListener(name,cancelHold);
+  app.addEventListener("contextmenu", e => { if (e.target.closest(".group")) e.preventDefault(); });
+
+  phone.addEventListener("click", e => {
+    const target = e.target.closest("button");
+    if (!target || (target === held && e.detail)) return;
+    const {action,id,day,filter: choice} = target.dataset;
+    if (tabs.includes(action)) go(action);
+    else if (action) actions[action]();
+    else if (choice) {
+      filter = choice;
+      selected.clear();
+      folded.clear();
+      app.querySelectorAll("[data-filter]").forEach(node => node.setAttribute("aria-pressed",node === target));
+      app.querySelector(".list").scrollTop = 0;
+      updateList();
+    } else if (day !== undefined) {
+      if (folded.has(day)) folded.delete(day);
+      else folded.add(day);
+      updateFolds();
+    } else if (id !== undefined) {
+      if (managing) toggleItem(+id);
+      else openWord(+id);
+    }
+  });
+
+  document.querySelectorAll("[data-theme]").forEach(node => node.onclick = () => theme(node.dataset.theme));
+  document.querySelectorAll("[data-scene]").forEach(node => node.onclick = () => {
+    if (node.dataset.scene === "result") {
+      previous = "search";
+      term = lang === "zh" ? "心照不宣" : "tacit";
+      if (lang === "zh") chinese.add(0);
+      else chinese.delete(0);
+      showContext = false;
+      openWord(0);
+    } else go(node.dataset.scene);
+  });
+
+  return {
+    setLanguage(language) {
+      lang = language;
+      t = lexiCopy[lang];
+      if (view === "result" && !current && !app.classList.contains("typing")) {
+        term = lang === "zh" ? "心照不宣" : "tacit";
       }
-      renderLookup();
-      renderLibrary();
-      renderReview();
-      showLexiToast(savedAt >= 0 ? tr('已移出词库','Removed from library') : tr('已加入词库','Added to library'));
-    });
-    save.classList.toggle('saved', savedAt >= 0);
-    header.append(heading, save);
-    resultCard.append(header);
-    if (ipa) resultCard.append(element('p', ipa, 'app-muted'));
-    resultCard.append(button('◖ ' + t('speech'), 'ctx-link', () => readAloud(type.startsWith('zh_') ? definition : title)));
-    resultCard.append(element('h4', t(parts ? 'naturalTranslation' : 'coreMeaning')), element('p', definition));
-    if (example) resultCard.append(element('h4', t('example')), element('p', example, 'app-muted'));
-    if (parts) {
-      const details = element('div', '', 'result-details');
-      const toggle = button(t('sentenceSections'), 'result-accordion-toggle', () => fold.setOpen(!fold.open));
-      const body = element('div');
-      body.id = 'sentenceParts';
-      toggle.setAttribute('aria-controls', body.id);
-      for (const part of parts.filter(part => part.term)) {
-        body.append(button(part.term + ' · ' + part.meaning, 'recent-item', () => runLookup(part.term, term)));
-      }
-      details.append(toggle, body);
-      const fold = accordion(body, toggle);
-      resultCard.append(details);
+      dock.innerHTML = tabs.map(name => button(name,name,name === "search" ?
+        `<span class="orb">${icon(name)}</span>` : icon(name)+t[name])).join("");
+      render();
     }
-  }
-
-  const home = $('lookupHome');
-  const options = $('lookupOptions');
-  const menu = $('lookupMenu');
-  const suggestions = $('searchSuggestions');
-  suggestions.addEventListener('pointerdown', event => event.preventDefault());
-  const historySelected = new Set();
-  const typoSamples = new Map([['resiliant','resilient'], ['resillient','resilient'], ['argu','argue'], ['shampoe','shampoo']]);
-  linked.set('shampoo', {title:'shampoo', definition:'洗发水', ipa:'/ʃæmˈpuː/', example:'I ran out of shampoo.'});
-  for (const [term,definition] of [['res','远程输入服务'],['result','结果；成绩'],['research','研究；调查'],['rest','休息；其余'],['response','回应；反应'],['resource','资源；办法']]) {
-    linked.set(term,{title:term,definition});
-  }
-  linked.set('comfortable', {title:'comfortable',definition:'舒适的；自在的',ipa:'/ˈkʌmftəbəl/',example:'This chair is comfortable.'});
-  linked.set('come up with', {title:'come up with',definition:'想出；提出',ipa:'/kʌm ʌp wɪð/',example:'Can you come up with an idea?'});
-
-  function setOptions(open) {
-    menu.hidden = !open;
-    options.setAttribute('aria-expanded', String(open));
-  }
-
-  function resetHome() {
-    resultStack = [];
-    lookup = null;
-    $('lookupRecent').hidden = false;
-    query.value = '';
-    context.value = '';
-    home.classList.remove('at-top');
-    contextFold.setOpen(false);
-    setRecent(false);
-    setOptions(false);
-    suggestions.hidden = true;
-    historyManaging = false;
-    historySelected.clear();
-    $('historySearchInput').value = '';
-    updateContextToggle();
-  }
-
-  function setRecent(open) {
-    recentFold.setOpen(open);
-    home.classList.toggle('at-top', open);
-  }
-
-  function renderRecent() {
-    const list = $('recentList');
-    $('recentCountLabel').textContent = tr(history.length + ' 条', String(history.length));
-    const rows = history.slice(0, 7).map(item => {
-      const row = button('', 'recent-item', () => runLookup(item.term, item.context));
-      const meaning = translations[item.term] || linked.get(item.term)?.definition;
-      row.append(element('strong',item.term), element('small',meaning,'app-muted'));
-      return row;
-    });
-    if (!rows.length) rows.push(element('p', tr('暂无查询记录','No recent lookups'), 'app-muted'));
-    rows.push(button(t('historyMore'),'ctx-link history-more', () => {
-      renderHistory();
-      showView('history');
-    }));
-    list.replaceChildren(...rows);
-  }
-
-  function renderSuggestions() {
-    const prefix = query.value.trim().toLocaleLowerCase();
-    const candidates = [...new Set([...history.map(item => item.term), ...linked.keys()])];
-    const selected = !prefix || !/^[a-z]/i.test(prefix) ? [] : candidates
-      .filter(term => term.toLocaleLowerCase().startsWith(prefix)).sort((a,b) => Number(b === prefix) - Number(a === prefix)).slice(0, 7);
-    suggestions.hidden = !selected.length;
-    $('lookupRecent').hidden = Boolean(prefix);
-    suggestions.replaceChildren(...selected.map(term => {
-      const line = element('div', '', 'suggestion-row');
-      const submit = button('', 'suggestion-word', () => runLookup(term));
-      submit.append(element('strong', term.slice(0, prefix.length)), term.slice(prefix.length));
-      const meaning = linked.get(term)?.definition;
-      if (meaning) submit.append(element('small', meaning));
-      const fill = button('↖', 'suggestion-fill', () => {
-        query.value = term;
-        query.focus();
-        query.setSelectionRange?.(term.length, term.length);
-        renderSuggestions();
-      });
-      fill.setAttribute('aria-label', tr('填入 ' + term, 'Fill in ' + term));
-      line.append(submit, fill);
-      return line;
-    }));
-  }
-
-  function lookupBack() {
-    const last = resultStack.pop();
-    if (!last || (last.view === 'review' && !reviewEnabled)) {
-      resetHome();
-      currentTab = 'lookup';
-      updateNav();
-      showView('lookup', true);
-      return;
-    }
-    lookup = last.lookup;
-    if (last.view === 'lookup') {
-      query.value = '';
-      context.value = '';
-      $('lookupRecent').hidden = false;
-      home.classList.remove('at-top');
-      contextFold.setOpen(false);
-      setRecent(false);
-      updateContextToggle();
-    }
-    currentTab = last.view === 'library' || last.view === 'review' ? last.view : 'lookup';
-    updateNav();
-    linkedSlide?.cancel();
-    renderLookup();
-    if (last.view === 'history') renderHistory();
-    showView(last.view,true);
-    $('panel-' + last.view).scrollTop = last.scroll;
-  }
-
-  let linkedSlide;
-  function runLookup(term = query.value, source = context.value, correction = true) {
-    term = term.trim();
-    if (!term) { query.focus(); return; }
-    const previous = view;
-    resultStack.push({view:previous, lookup, scroll:$('panel-' + previous).scrollTop});
-    if (resultStack.length > 20) resultStack.shift();
-    query.blur();
-    setOptions(false);
-    currentTab = 'lookup';
-    updateNav();
-
-    const corrected = correction && typoSamples.get(term.toLocaleLowerCase());
-    const resolved = corrected || term;
-    const normal = resolved.toLocaleLowerCase().replace(/[.!?]+$/, '');
-    const sentence = Object.keys(lookupSamples).find(key => key.toLocaleLowerCase().replace(/[.!?]+$/, '') === normal);
-    const sample = sentence && lookupSamples[sentence];
-    const hit = linked.get(normal);
-    const type = /\p{Script=Han}/u.test(resolved) ? 'zh_vocab' : resolved.includes(' ') ? 'phrase' : 'word';
-    lookup = sample
-      ? {term:sentence, title:sentence, definition:translations[sentence], type:'sentence', parts:sample.parts, context:source}
-      : hit ? {...hit, term:resolved, type, context:source} : {term:resolved, context:source};
-    if (corrected) lookup.original = term;
-    if (lookup.title) {
-      const existing = history.findIndex(item => item.term === lookup.term && item.context === source);
-      if (existing !== -1) history.splice(existing,1);
-      history.unshift({term:lookup.term,context:source,date:day(0)});
-      if (history.length > 20) history.pop();
-      renderRecent();
-    }
-
-    renderLookup();
-    showView('result');
-    const panel = $('panel-result');
-    panel.scrollTop = 0;
-    linkedSlide?.cancel();
-    if (previous === 'result' && !reducedMotion.matches) {
-      linkedSlide = panel.animate([{transform:'translateX(16%)',opacity:.65},{transform:'translateX(0)',opacity:1}],slideTiming);
-    }
-  }
-
-
-  function updateContextToggle() {
-    const open = contextFold.open;
-    const toggle = $('toggleCtxBtn');
-    toggle.dataset.i18n = open ? 'mockHideCtx' : 'mockAddCtx';
-    toggle.textContent = t(toggle.dataset.i18n);
-  }
-  options.addEventListener('click', () => setOptions(menu.hidden));
-  document.addEventListener('pointerdown', event => {
-    if (!menu.hidden && !menu.contains(event.target) && !options.contains(event.target)) setOptions(false);
-  });
-  $('toggleCtxBtn').addEventListener('click', () => {
-    setOptions(false);
-    const open = !contextFold.open;
-    contextFold.setOpen(open);
-    updateContextToggle();
-    if (open) {
-      setRecent(false);
-      home.classList.add('at-top');
-      context.focus({preventScroll:true});
-    }
-  });
-  $('toggleRecentBtn').addEventListener('click', () => setRecent(!recentFold.open));
-  query.addEventListener('focus', () => {
-    setRecent(false);
-    home.classList.add('at-top');
-    renderSuggestions();
-  });
-  query.addEventListener('input',renderSuggestions);
-  $('panel-lookup').addEventListener('focusout', () => {
-    requestAnimationFrame(() => {
-      if (!suggestions.contains(document.activeElement) && document.activeElement !== query) {
-        suggestions.hidden = true;
-        $('lookupRecent').hidden = false;
-      }
-    });
-  });
-  query.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing) runLookup();
-  });
-  $('mockLookupBtn').addEventListener('click', () => runLookup());
-  $('resultBack').addEventListener('click', lookupBack);
-  $('historyBack').addEventListener('click', () => {
-    if (historyManaging) setHistoryManage(false);
-    else {
-      home.classList.remove('at-top');
-      setRecent(false);
-      showView('lookup',true);
-    }
-  });
-
-  function renderHistory() {
-    const keyword = $('historySearchInput').value.trim().toLocaleLowerCase();
-    const visible = history.filter(item => (item.term + ' ' + item.context).toLocaleLowerCase().includes(keyword));
-    const list = $('historyItems');
-    list.replaceChildren();
-    appendDateGroups(list, visible, historyDays, (item) => {
-      const entry = button(item.term,'recent-item history-entry', () => {
-        if (!historyManaging) {runLookup(item.term,item.context); return;}
-        if (historySelected.has(item)) historySelected.delete(item);
-        else historySelected.add(item);
-        renderHistory();
-      });
-      if (historyManaging) entry.setAttribute('aria-pressed', String(historySelected.has(item)));
-      return entry;
-    });
-    if (!visible.length) list.append(element('p',tr('没有匹配的记录','No matching lookups'),'app-muted'));
-    const actions = $('historyActions');
-    actions.hidden = !historyManaging;
-    const clear = button(tr('清空全部','Clear all'),'pill-light', () => confirmHistory(history.slice(), clear));
-    const remove = button(tr('删除所选 (' + historySelected.size + ')','Delete selected (' + historySelected.size + ')'),'pill-light', () => confirmHistory([...historySelected], remove));
-    clear.disabled = !history.length;
-    remove.disabled = !historySelected.size;
-    actions.replaceChildren(clear, remove);
-  }
-
-  function confirmHistory(items, trigger) {
-    confirmAction(tr('删除查询记录？','Delete lookups?'), items.length, trigger, () => {
-      for (const item of items) history.splice(history.indexOf(item),1);
-      historySelected.clear();
-      renderRecent();
-      renderHistory();
-    });
-  }
-
-  function setHistoryManage(managing) {
-    historyManaging = managing;
-    historySelected.clear();
-    const control = $('historyManage');
-    control.dataset.i18n = managing ? 'done' : 'manage';
-    control.textContent = t(control.dataset.i18n);
-    renderHistory();
-  }
-  $('historyManage').addEventListener('click', () => setHistoryManage(!historyManaging));
-  $('historySearchInput').addEventListener('input', renderHistory);
-
-  const photoOverlay = $('photoOverlay');
-  const photoBackground = [content, nav];
-  const detailOverlay = $('detailOverlay');
-  const detailSheet = detailOverlay.querySelector('.phone-sheet');
-  const detailContent = $('detailContent');
-  const detailHandle = $('detailHandle');
-  const toggleDetail = $('toggleDetail');
-  const closeDetail = $('closeDetail');
-  let detailTrigger = null;
-  let detailDrag = null;
-
-  function setDetailExpanded(expanded) {
-    detailSheet.classList.toggle('expanded', expanded);
-    toggleDetail.setAttribute('aria-expanded', String(expanded));
-    toggleDetail.setAttribute('aria-label', t(expanded ? 'collapseDetails' : 'expandDetails'));
-  }
-
-  function openDetails(title, details, trigger, expandable = false) {
-    $('detailTitle').textContent = title;
-    detailContent.replaceChildren(...details);
-    detailTrigger = trigger;
-    detailSheet.classList.toggle('expandable', expandable);
-    toggleDetail.hidden = !expandable;
-    detailHandle.hidden = !expandable;
-    setDetailExpanded(false);
-    detailOverlay.hidden = false;
-    detailContent.scrollTop = 0;
-    photoBackground.forEach(element => { element.inert = true; });
-    closeDetail.focus({preventScroll:true});
-  }
-
-  function closeDetails() {
-    detailOverlay.hidden = true;
-    photoBackground.forEach(element => { element.inert = false; });
-    detailTrigger?.focus({preventScroll:true});
-    detailTrigger = null;
-  }
-
-  closeDetail.addEventListener('click', closeDetails);
-  toggleDetail.addEventListener('click', () => setDetailExpanded(!detailSheet.classList.contains('expanded')));
-  let backdropPressed = false;
-  detailOverlay.addEventListener('pointerdown', event => { backdropPressed = event.target === detailOverlay; });
-  detailOverlay.addEventListener('click', event => {
-    if (backdropPressed && event.target === detailOverlay) closeDetails();
-    backdropPressed = false;
-  });
-  detailOverlay.addEventListener('keydown', event => {
-    if (event.key !== 'Tab') return;
-    const controls = [...detailSheet.querySelectorAll('button:not([hidden]):not([disabled]), a[href]')];
-    const index = event.shiftKey ? 0 : controls.length - 1;
-    if (document.activeElement === controls[index]) {
-      event.preventDefault();
-      controls[event.shiftKey ? controls.length - 1 : 0].focus();
-    }
-  });
-
-  detailHandle.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    detailDrag = {pointerId:event.pointerId,y:event.clientY,height:detailSheet.offsetHeight,available:detailOverlay.clientHeight};
-    detailSheet.classList.add('dragging');
-  });
-  window.addEventListener('pointermove', event => {
-    if (detailDrag?.pointerId !== event.pointerId) return;
-    const size = 100 * (detailDrag.height + detailDrag.y - event.clientY) / detailDrag.available;
-    detailSheet.style.setProperty('--sheet-height', Math.max(42, Math.min(92, size)) + '%');
-  });
-  function finishDetailDrag(event) {
-    if (detailDrag?.pointerId !== event.pointerId) return;
-    const distance = event.clientY - detailDrag.y;
-    const expanded = detailSheet.classList.contains('expanded');
-    detailDrag = null;
-    detailSheet.classList.remove('dragging');
-    detailSheet.style.removeProperty('--sheet-height');
-    if (event.type !== 'pointerup') return;
-    if (distance < -24) setDetailExpanded(true);
-    else if (distance > 30 && expanded) setDetailExpanded(false);
-    else if (distance > 36) closeDetails();
-  }
-  window.addEventListener('pointerup', finishDetailDrag);
-  window.addEventListener('pointercancel', finishDetailDrag);
-
-  let cropping = false;
-  let crop = {x:10, y:34, width:80, height:30};
-  const cropFrame = $('cropFrame');
-  function paintCrop() {
-    for (const [key,value] of Object.entries(crop)) cropFrame.style[key === 'x' ? 'left' : key === 'y' ? 'top' : key] = value + '%';
-  }
-  function showCrop(active) {
-    cropping = active;
-    $('photoTitle').dataset.i18n = active ? 'cropTitle' : 'photoLookup';
-    $('photoTitle').textContent = t($('photoTitle').dataset.i18n);
-    $('photoSources').hidden = active;
-    $('cropPreview').hidden = !active;
-    $('recognizeBtn').hidden = !active;
-    if (active) {
-      crop = {x:10,y:34,width:80,height:30};
-      paintCrop();
-    }
-  }
-  function closePhoto() {
-    if (cropping) {showCrop(false);return;}
-    photoOverlay.hidden = true;
-    photoBackground.forEach(element => { element.inert = false; });
-    options.focus({preventScroll:true});
-  }
-  $('mockOcrBtn').addEventListener('click', () => {
-    setOptions(false);
-    showCrop(false);
-    photoOverlay.hidden = false;
-    photoBackground.forEach(element => { element.inert = true; });
-    $('closePhoto').focus();
-  });
-  $('closePhoto').addEventListener('click', closePhoto);
-  for (const id of ['takePhotoBtn', 'galleryBtn']) {
-    $(id).addEventListener('click', () => {
-      const samples = Object.keys(translations);
-      $('cropText').textContent = samples[ocrIndex++ % samples.length];
-      showCrop(true);
-    });
-  }
-  let drag = null;
-  cropFrame.addEventListener('pointerdown',event => {
-    cropFrame.setPointerCapture(event.pointerId);
-    drag = {pointer:event.pointerId,clientX:event.clientX,clientY:event.clientY,corner:event.target.dataset.corner || '',...crop};
-  });
-  cropFrame.addEventListener('pointermove',event => {
-    if (drag?.pointer !== event.pointerId) return;
-    const bounds = cropFrame.parentElement.getBoundingClientRect();
-    const dx = (event.clientX - drag.clientX) / bounds.width * 100;
-    const dy = (event.clientY - drag.clientY) / bounds.height * 100;
-    const clamp = (n,min,max) => Math.max(min,Math.min(n,max));
-    const {x,y,width,height,corner} = drag;
-    crop = {x,y,width,height};
-    if (!corner) {
-      crop.x = clamp(x+dx,0,100-width);
-      crop.y = clamp(y+dy,0,100-height);
-    } else {
-      if (corner.includes('w')) { crop.x=clamp(x+dx,0,x+width-16); crop.width=x+width-crop.x; }
-      else crop.width=clamp(width+dx,16,100-x);
-      if (corner.includes('n')) { crop.y=clamp(y+dy,0,y+height-12); crop.height=y+height-crop.y; }
-      else crop.height=clamp(height+dy,12,100-y);
-    }
-    paintCrop();
-  });
-  cropFrame.addEventListener('lostpointercapture',() => {drag=null;});
-  $('recognizeBtn').addEventListener('click', () => {
-    const line = $('cropText').getBoundingClientRect();
-    const frame = cropFrame.getBoundingClientRect();
-    if (line.right < frame.left || line.left > frame.right || line.bottom < frame.top || line.top > frame.bottom) {
-      showLexiToast(tr('请将选框移到文字上。','Move the frame over the sample text.'));
-      return;
-    }
-    const text = $('cropText').textContent;
-    cropping = false;
-    closePhoto();
-    runLookup(text,context.value);
-  });
-
-  const cardWrap = $('demoFlashcardWrap');
-  const flashcard = $('demoFlashcard');
-  const ratings = screen.querySelector('.fsrs-row');
-  const ratingsFold = accordion(ratings);
-  ratings.hidden = false;
-  const visibleQueue = () => queue.filter(card => saved.some(item => item.term === card.term &&
-    (item.context || '') === (card.context || '') && !item.paused)).slice(0, Math.max(0, Number($('limitSlider').value) - reviewed));
-
-  function queueNewItem(item) {
-    if (item.paused) return;
-    if (queue.some(card => card.term === item.term && (card.context || '') === (item.context || ''))) return;
-    const mode = item.type.startsWith('zh_') ? 'express' : 'word';
-    queue.push({term:item.term, context:item.context, mode, front:item.term, back:item.definition, note:item.example || ''});
-  }
-
-  function removeFromQueue(item) {
-    queue = queue.filter(card => card.term !== item.term || (card.context || '') !== (item.context || ''));
-  }
-
-  function flip(flipped) {
-    flashcard.classList.toggle('flipped', flipped);
-    cardWrap.setAttribute('aria-pressed', String(flipped));
-    ratingsFold.setOpen(flipped);
-    flashcard.querySelector('.card-face').setAttribute('aria-hidden', String(flipped));
-    flashcard.querySelector('.card-back').setAttribute('aria-hidden', String(!flipped));
-  }
-
-  function renderReview() {
-    const due = visibleQueue();
-    const card = due[0];
-    $('dueCountText').textContent = tr('待复习 ' + due.length, 'Due ' + due.length);
-    $('reviewedCount').textContent = tr('今日已复习 ' + reviewed + ' 张', 'Reviewed today: ' + reviewed);
-    cardWrap.hidden = !card;
-    $('reviewEmpty').hidden = Boolean(card);
-    $('reviewEmpty').textContent = tr('当前没有待复习卡片', 'No cards due');
-    if (card) {
-      $('cardBadge').textContent = (card.mode === 'express' ? t('modeExpress') : tr('认读', 'Recognition')) + ' · ' + (card.repeat ? tr('本轮再学', 'Relearning') : tr('新卡', 'New'));
-      $('cardFrontText').textContent = card.front;
-      $('cardBackText').textContent = card.back;
-      $('cardBackTip').textContent = card.note;
-    }
-  }
-
-  function toggleCard() { if (visibleQueue().length) flip(!flashcard.classList.contains('flipped')); }
-  cardWrap.addEventListener('click', toggleCard);
-  cardWrap.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleCard(); }
-  });
-  $('toggleQueueBtn').setAttribute('aria-haspopup', 'dialog');
-  $('toggleQueueBtn').addEventListener('click', event => {
-    const due = visibleQueue();
-    const items = due.map(card => button(card.front, 'recent-item', () => {
-      queue = [card, ...queue.filter(item => item !== card)];
-      closeDetails();
-      flip(false);
-      renderReview();
-    }));
-    if (!items.length) items.push(element('p', tr('当前没有待复习卡片', 'No cards due')));
-    openDetails(tr('待复习清单', 'Due cards'), items, event.currentTarget, true);
-  });
-  screen.querySelectorAll('[data-fsrs]').forEach(control => control.addEventListener('click', () => {
-    const card = visibleQueue()[0];
-    if (!card || !ratingsFold.open) return;
-    const rating = control.dataset.fsrs;
-    queue = queue.filter(item => item !== card);
-    if (rating === 'master') reviewed++;
-    else {
-      card.repeat = true;
-      queue.splice(rating === 'forgot' ? 2 : 5, 0, card);
-    }
-    flip(false);
-    renderReview();
-  }));
-
-  const librarySelected = new Set();
-  let pausedOnly = false;
-  const typeKinds = {word:'word', phrase:'phrase', sentence:'sentence', zh_vocab:'word', zh_idiom:'phrase', zh_sentence:'sentence'};
-
-  function appendDateGroups(container, items, collapsed, render) {
-    const groups = new Map();
-    for (const item of items) {
-      const date = item.date || day(0);
-      if (!groups.has(date)) groups.set(date, []);
-      groups.get(date).push(item);
-    }
-    for (const date of [...groups.keys()].sort().reverse()) {
-      const entries = groups.get(date);
-      const group = element('section', '', 'phone-date-group');
-      const header = button(date + ' (' + entries.length + ')', 'date-accordion-toggle', () => {
-        const opening = !fold.open;
-        fold.setOpen(opening);
-        if (opening) collapsed.delete(date);
-        else collapsed.add(date);
-      });
-      const body = element('div');
-      body.id = container.id + '-' + date;
-      body.append(...entries.map(render));
-      header.setAttribute('aria-controls', body.id);
-      group.append(header, body);
-      const fold = accordion(body, header, !collapsed.has(date));
-      container.append(group);
-    }
-  }
-
-  function confirmAction(title, count, trigger, action) {
-    const dismiss = button(tr('取消','Cancel'), 'pill-light', closeDetails);
-    const confirm = button(tr('删除','Delete'), 'pill-light danger', () => {
-      closeDetails();
-      action();
-    });
-    const actions = element('div', '', 'app-actions');
-    actions.append(dismiss, confirm);
-    openDetails(title, [element('p',tr('将删除 ' + count + ' 条演示记录。','This removes ' + count + ' demo entries.')),actions],trigger);
-  }
-
-  function libraryItems() {
-    const keyword = libraryManaging ? '' : $('libSearchInput').value.trim().toLocaleLowerCase();
-    return saved.filter(item => {
-      if (libraryManaging && pausedOnly && !item.paused) return false;
-      if (filter === 'zh' && !item.type.startsWith('zh_') || filter === 'en' && item.type.startsWith('zh_')) return false;
-      return (!subtype || typeKinds[item.type] === subtype) &&
-        (item.term + ' ' + item.definition + ' ' + t(typeKeys[item.type])).toLocaleLowerCase().includes(keyword);
-    });
-  }
-
-  function renderLibrary() {
-    const items = libraryItems();
-    const control = $('libraryManage');
-    control.dataset.i18n = libraryManaging ? 'done' : 'manage';
-    control.textContent = t(control.dataset.i18n);
-    $('toggleAddWordBtn').hidden = libraryManaging;
-    $('libraryModeTag').hidden = !libraryManaging;
-    $('libraryModeTag').textContent = tr('管理模式','Manage mode');
-    $('librarySearchBox').hidden = libraryManaging;
-    $('libraryOverview').hidden = !libraryManaging;
-    $('libraryOverviewToggle').textContent = tr('词库概览','Library overview');
-    $('libraryOverviewText').textContent = tr('共 ' + saved.length + ' 张 · 已暂停 ' + saved.filter(item => item.paused).length + ' 张', saved.length + ' cards · ' + saved.filter(item => item.paused).length + ' paused');
-    $('libraryManageSummary').hidden = !libraryManaging;
-    $('libraryCount').textContent = tr('已选 ' + librarySelected.size + ' 张 · 共 ' + saved.length + ' 张', librarySelected.size + ' selected · ' + saved.length + ' total');
-    $('libraryPausedOnly').textContent = tr('仅看已暂停', 'Paused only') + ' (' + saved.filter(item => item.paused).length + ')';
-    $('libraryPausedOnly').classList.toggle('active', pausedOnly);
-    $('libraryPausedOnly').setAttribute('aria-pressed', String(pausedOnly));
-    const selectAll = $('librarySelectAll');
-    const allVisibleSelected = items.length > 0 && items.every(item => librarySelected.has(item));
-    selectAll.hidden = !libraryManaging;
-    selectAll.disabled = !items.length;
-    selectAll.textContent = allVisibleSelected ? tr('取消全选','Deselect all') : tr('全选','Select all');
-    library.replaceChildren();
-    appendDateGroups(library, items, libraryDays, item => {
-      const entry = button('', 'lexi-card lib-card', () => {
-        if (libraryManaging) {
-          if (librarySelected.has(item)) librarySelected.delete(item);
-          else librarySelected.add(item);
-          renderLibrary();
-          return;
-        }
-        const lookupAction = button(tr('在查词中打开 ↗', 'Open in lookup ↗'), 'ctx-link', () => {
-          closeDetails();
-          runLookup(item.term, item.context || '');
-        });
-        const caption = element('p',t(typeKeys[item.type]) + (item.paused ? tr(' · 已暂停',' · Paused') : ''),'result-tag');
-        const sample = linked.get(item.term.toLocaleLowerCase());
-        const sections = [caption];
-        if (sample?.ipa) sections.push(element('p', sample.ipa, 'detail-phonetics'));
-        const meaning = element('div', '', 'detail-section');
-        meaning.append(element('h4', t('coreMeaning')), element('p', item.definition));
-        sections.push(meaning);
-        const example = item.example || sample?.example;
-        if (example && example !== item.term) {
-          const usage = element('div', '', 'detail-section');
-          usage.append(element('h4', t('example')), element('p', example));
-          sections.push(usage);
-        }
-        openDetails(item.term,[...sections,lookupAction],entry,true);
-      });
-      if (libraryManaging) entry.setAttribute('aria-pressed', String(librarySelected.has(item)));
-      else entry.setAttribute('aria-haspopup', 'dialog');
-      const label = element('span','','lib-entry-text');
-      label.append(element('strong', item.term), element('small', item.definition, 'app-muted'));
-      entry.append(element('span','','lib-kind-dot kind-' + typeKinds[item.type]), label);
-      if (item.paused) entry.append(element('span',tr('已暂停','Paused'),'pill-light'));
-      return entry;
-    });
-    if (!items.length) library.append(element('p',tr('当前筛选下暂无词句','No cards match these filters'),'app-muted'));
-    renderLibraryActions();
-  }
-
-  function renderLibraryActions() {
-    const bar = $('libraryActions');
-    bar.hidden = !libraryManaging;
-    const pause = button(tr('暂停复习', 'Pause'), 'pill-light', () => updateCards(true));
-    const resume = button(tr('恢复复习', 'Resume'), 'pill-light', () => updateCards(false));
-    const remove = button(tr('删除','Delete'), 'pill-light danger', () => {
-      const count = librarySelected.size;
-      confirmAction(tr('删除选中的卡片？','Delete selected cards?'),count,remove,() => {
-        for (const item of librarySelected) {
-          saved.splice(saved.indexOf(item),1);
-          removeFromQueue(item);
-        }
-        librarySelected.clear();
-        renderLibrary();
-        renderReview();
-      });
-    });
-    pause.disabled = ![...librarySelected].some(item => !item.paused);
-    resume.disabled = ![...librarySelected].some(item => item.paused);
-    remove.disabled = !librarySelected.size;
-    bar.replaceChildren(pause, resume, remove);
-  }
-
-  function updateCards(pause) {
-    for (const item of librarySelected) item.paused = pause;
-    librarySelected.clear();
-    renderLibrary();
-    renderReview();
-  }
-
-  function setLibraryManage(managing) {
-    libraryManaging = managing;
-    librarySelected.clear();
-    pausedOnly = false;
-    screen.classList.toggle('managing-library', view === 'library' && managing);
-    if (view === 'library' && !reducedMotion.matches) {
-      $('panel-library').animate([{transform:'translateX(' + (managing ? 100 : -100) + '%)'},{transform:'translateX(0)'}],slideTiming);
-    }
-    renderLibrary();
-  }
-
-  function renderSubtypes() {
-    const controls = $('libTypes');
-    controls.replaceChildren(...['','word','phrase','sentence'].map(key => {
-      const chip = button(key ? t(typeKeys[key]) : tr('全部类型','All types'), 'mode-pill', () => {
-        subtype = key;
-        renderSubtypes();
-        renderLibrary();
-      });
-      chip.classList.toggle('active', subtype === key);
-      chip.setAttribute('aria-pressed', String(subtype === key));
-      return chip;
-    }));
-  }
-  $('libraryManage').addEventListener('click', () => setLibraryManage(!libraryManaging));
-  $('librarySelectAll').addEventListener('click', () => {
-    const items = libraryItems();
-    const clear = items.every(item => librarySelected.has(item));
-    for (const item of items) {
-      if (clear) librarySelected.delete(item);
-      else librarySelected.add(item);
-    }
-    renderLibrary();
-  });
-  $('libraryPausedOnly').addEventListener('click', () => {
-    pausedOnly = !pausedOnly;
-    renderLibrary();
-  });
-  $('toggleAddWordBtn').addEventListener('click', () => {
-    switchTab('lookup');
-    resultStack.push({view:'library', lookup:null, scroll:0});
-  });
-  $('libSearchInput').addEventListener('input', () => {
-    $('clearLibSearchBtn').style.display = $('libSearchInput').value ? 'inline-block' : 'none';
-    renderLibrary();
-  });
-  $('clearLibSearchBtn').addEventListener('click', () => {
-    $('libSearchInput').value = '';
-    $('clearLibSearchBtn').style.display = 'none';
-    renderLibrary();
-  });
-  const languageFilters = $('libFilterPills');
-  languageFilters.querySelectorAll('[data-filter]').forEach((control, index) => control.addEventListener('click', () => {
-    filter = control.dataset.filter;
-    selectControl(control, '[data-filter]');
-    languageFilters.style.setProperty('--filter-active', index);
-    renderLibrary();
-  }));
-
-  screen.querySelectorAll('[data-acc]').forEach(control => {
-    const card = $(control.dataset.acc);
-    const fold = accordion($(control.getAttribute('aria-controls')), control);
-    control.addEventListener('click', () => {
-      const open = !fold.open;
-      fold.setOpen(open);
-      card.classList.toggle('open', open);
-    });
-  });
-
-  function chooseValue(selector, property) {
-    screen.querySelectorAll(selector).forEach(control => control.addEventListener('click', () => {
-      selectControl(control, selector);
-      screen.dataset[property] = control.dataset[property];
-    }));
-  }
-  chooseValue('[data-phone-theme]', 'phoneTheme');
-  chooseValue('[data-read-size]', 'readSize');
-  chooseValue('[data-ambience]', 'ambience');
-  screen.querySelectorAll('[data-app-lang]').forEach(control => control.addEventListener('click', () => setLanguage(control.dataset.appLang)));
-
-  $('fetchModelsBtn').addEventListener('click', () => {
-    const model = $('previewModel');
-    if (model.options.length === 1) model.add(new Option('deepseek-v4-pro', 'deepseek-v4-pro'));
-    model.focus();
-  });
-  $('testApiBtn').addEventListener('click', () => showLexiToast(t('testHint')));
-  const reviewPreference = 'lexi-preview-review';
-  const reviewTab = nav.querySelector('[data-tab="review"]');
-  $('limitSlider').addEventListener('input', event => {
-    $('dailyLimitVal').textContent = event.target.value;
-    renderReview();
-  });
-  const reviewChoices = [...screen.querySelectorAll('[data-review-visible]')];
-  function setReviewVisible(enabled) {
-    reviewEnabled = enabled;
-    selectControl(reviewChoices.find(button => (button.dataset.reviewVisible === 'yes') === enabled), '[data-review-visible]');
-    screen.dataset.review = enabled ? 'on' : 'off';
-    reviewTab.inert = !enabled;
-    reviewTab.setAttribute('aria-hidden', String(!enabled));
-    limitFold.setOpen(enabled);
-    if (!enabled && currentTab === 'review') switchTab('lookup');
-    else updateNav();
-  }
-  reviewChoices.forEach(control => control.addEventListener('click', () => {
-    const enabled = control.dataset.reviewVisible === 'yes';
-    setReviewVisible(enabled);
-    try { localStorage.setItem(reviewPreference, enabled ? 'on' : 'off'); } catch {}
-  }));
-
-  function exportJson() {
-    const content = JSON.stringify({app:'Lexi demo', items:saved}, null, 2);
-    const url = URL.createObjectURL(new Blob([content], {type:'application/json'}));
-    const link = element('a');
-    link.href = url;
-    link.download = 'lexi-demo-backup.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-  $('exportJsonBtn').addEventListener('click', exportJson);
-  $('exportPdfBtn').addEventListener('click', () => {
-    const documentView = element('section', '', 'print-library');
-    documentView.append(element('h1', 'Lexi'));
-    for (const item of saved) documentView.append(element('h2', item.term), element('p', item.definition));
-    document.body.append(documentView);
-    window.print();
-    documentView.remove();
-  });
-  $('importJsonBtn').addEventListener('click', () => $('importFile').click());
-  $('importFile').addEventListener('change', async (event) => {
-    const file = event.target.files[0];
-    event.target.value = '';
-    if (!file) return;
-    try {
-      if (file.size > 100000) throw Error('Large demo file');
-      const data = JSON.parse(await file.text());
-      if (data.app !== 'Lexi demo' || !Array.isArray(data.items)) throw Error('Invalid demo file');
-      const items = data.items.filter(item => item && typeof item.term === 'string' && item.term.trim() &&
-        typeof item.definition === 'string' && Object.hasOwn(typeKeys, item.type));
-      for (const item of items) {
-        if (saved.some(existing => existing.term === item.term)) continue;
-        const entry = {term:item.term, definition:item.definition, type:item.type, paused:item.paused === true, date:day(0)};
-        saved.push(entry);
-        queueNewItem(entry);
-      }
-      renderLibrary();
-      renderReview();
-      showLexiToast(tr('已导入演示词库', 'Demo vocabulary imported'));
-    } catch {
-      showLexiToast(tr('请选择网页演示导出的 JSON。', 'Choose JSON exported from the website demo.'));
-    }
-  });
-
-  function renderUpdate() {
-    const config = {
-      idle: ['',t('updateCheck')],
-      checking: [tr('正在检查更新…','Checking for updates…'),''],
-      ready: [tr('发现示例新版','Sample update found'),tr('下载更新','Download update')],
-      downloading: [tr('正在下载更新…','Downloading update…'),''],
-      install: [tr('示例更新已下载，可以安装。','The sample update is ready to install.'),tr('安装更新','Install update')],
-      done: [tr('已演示打开 Android 安装界面。','Android installer step previewed.'),t('updateCheck')]
-    };
-    const [status, action] = config[ota];
-    $('updateStatus').textContent = status;
-    $('updateStatus').hidden = !status;
-    $('checkOtaBtn').textContent = action;
-    $('checkOtaBtn').hidden = !action;
-    $('laterOtaBtn').hidden = ota !== 'ready' && ota !== 'install';
-    $('laterOtaBtn').textContent = tr('稍后','Later');
-  }
-  function setUpdate(value) { ota = value; renderUpdate(); }
-  $('checkOtaBtn').addEventListener('click', () => {
-    if (ota === 'idle' || ota === 'done') {
-      setUpdate('checking');
-      setTimeout(() => setUpdate('ready'), 530);
-    } else if (ota === 'ready') {
-      setUpdate('downloading');
-      $('otaBarWrap').classList.add('show');
-      requestAnimationFrame(() => { $('otaBarFill').style.width = '100%'; });
-      setTimeout(() => {
-        $('otaBarWrap').classList.remove('show');
-        $('otaBarFill').style.width = '0';
-        setUpdate('install');
-      }, 680);
-    } else if (ota === 'install') setUpdate('done');
-  });
-  $('laterOtaBtn').addEventListener('click', () => setUpdate('idle'));
-
-  function setLanguage(next) {
-    language = next;
-    screen.lang = next === 'zh' ? 'zh-CN' : 'en';
-    applyLexiCopy(screen, next);
-    setDetailExpanded(detailSheet.classList.contains('expanded'));
-    selectControl(screen.querySelector('[data-app-lang="' + next + '"]'), '[data-app-lang]');
-    renderLookup();
-    renderRecent();
-    renderReview();
-    renderLibrary();
-    renderSubtypes();
-    if (document.activeElement === query) renderSuggestions();
-    renderHistory();
-    renderUpdate();
-    updateContextToggle();
-  }
-  function backInPhone() {
-    if (!menu.hidden) setOptions(false);
-    else if (!photoOverlay.hidden) closePhoto();
-    else if (!detailOverlay.hidden) closeDetails();
-    else if (view === 'result') lookupBack();
-    else if (view === 'history') $('historyBack').click();
-    else if (view === 'library' && libraryManaging) setLibraryManage(false);
-    else if (view === 'lookup' && resultStack.length) lookupBack();
-    else switchTab('lookup');
-  }
-  screen.addEventListener('keydown',event => {
-    if (event.key === 'Escape') { event.stopPropagation(); backInPhone(); }
-  });
-  let edgeStart;
-  screen.addEventListener('pointerdown',event => {
-    const bounds = screen.getBoundingClientRect();
-    const localX = event.clientX - bounds.left;
-    const edge = localX < 16 ? 1 : localX > bounds.width - 16 ? -1 : 0;
-    edgeStart = edge && event.pointerType === 'touch' ? {x:event.clientX,y:event.clientY,edge} : null;
-  });
-  screen.addEventListener('pointerup',event => {
-    if (edgeStart && (event.clientX-edgeStart.x)*edgeStart.edge > 42 && Math.abs(event.clientY-edgeStart.y) < 65) backInPhone();
-    edgeStart = null;
-  });
-  for (const page of ['review','library','settings']) {
-    const heading = $('panel-' + page).querySelector('.page-h2');
-    const title = element('span', heading.textContent);
-    title.dataset.i18n = heading.dataset.i18n;
-    delete heading.dataset.i18n;
-    const icon = nav.querySelector('[data-tab="' + page + '"] svg').cloneNode(true);
-    icon.classList.add('page-icon');
-    icon.setAttribute('aria-hidden','true');
-    heading.replaceChildren(icon,title);
-  }
-  try { reviewEnabled = localStorage.getItem(reviewPreference) !== 'off'; } catch {}
-  setReviewVisible(reviewEnabled);
-  switchTab(currentTab, false);
-  flip(false);
-  setLanguage('zh');
-  return {setLanguage};
+  };
 })();
-
