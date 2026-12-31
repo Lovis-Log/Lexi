@@ -1,11 +1,26 @@
 package io.github.lovislog.lexi
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.roundToInt
 
 class NavigationAndReviewTest {
+    @Test
+    fun pageContentNeverSharesSaveableKeyAcrossDisjointModes() {
+        val home = PageContent(Page.LOOKUP, history = false, resultVisit = null, photoUri = null, cameraPath = null, stateKey = "0:0")
+        val result = PageContent(Page.LOOKUP, history = false, resultVisit = 1, photoUri = null, cameraPath = null, stateKey = "0:0")
+        val history = PageContent(Page.LOOKUP, history = true, resultVisit = null, photoUri = null, cameraPath = null, stateKey = "4:0")
+        val library = PageContent(Page.LIBRARY, history = false, resultVisit = null, photoUri = null, cameraPath = null, stateKey = "2:0")
+        assertTrue(home.usesSaveableHolder)
+        assertFalse(result.usesSaveableHolder)
+        assertTrue(history.usesSaveableHolder)
+        assertTrue(library.usesSaveableHolder)
+        val saveableKeys = listOf(home, history, library).map { it.stateKey }
+        assertEquals(saveableKeys.size, saveableKeys.distinct().size)
+    }
+
     @Test
     fun lookupStaysCenteredWithOrWithoutReview() {
         for (review in listOf(true, false)) {

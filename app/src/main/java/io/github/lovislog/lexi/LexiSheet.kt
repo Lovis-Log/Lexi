@@ -1,5 +1,6 @@
 package io.github.lovislog.lexi
 
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
@@ -42,7 +43,12 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun LexiSheet(
-    title: String, expandable: Boolean = false, initiallyExpanded: Boolean = false, onDismiss: () -> Unit,
+    title: String,
+    expandable: Boolean = false,
+    initiallyExpanded: Boolean = true,
+    adjustForIme: Boolean = false,
+    headerActions: (@Composable RowScope.() -> Unit)? = null,
+    onDismiss: () -> Unit,
     content: @Composable ColumnScope.(() -> Unit) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(initiallyExpanded) }
@@ -67,8 +73,19 @@ internal fun LexiSheet(
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         val view = LocalView.current
-        SideEffect { (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f) }
-        BoxWithConstraints(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        SideEffect {
+            (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                window.setDimAmount(0f)
+                if (!adjustForIme) {
+                    // Keep underlying sheet completely immovable when a stacked modal dialog opens/closes the IME.
+                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+                }
+            }
+        }
+        BoxWithConstraints(
+            Modifier.fillMaxSize().then(if (adjustForIme) Modifier.imePadding() else Modifier),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
             AnimatedVisibility(
                 visibleState = visibility,
                 enter = fadeIn(tween(220)),
@@ -84,8 +101,17 @@ internal fun LexiSheet(
             val density = LocalDensity.current
             val target = if (expanded) maxSheetHeight else peekHeight
             val settled = remember { Animatable(target.value) }
-            val springSpec = remember { spring<Float>(dampingRatio = 0.73f, stiffness = 420f) }
-            LaunchedEffect(target) { settled.animateTo(target.value, springSpec) }
+            val springSpec = remember { spring<Float>(dampingRatio = 0.78f, stiffness = 420f) }
+            var lastExpanded by remember { mutableStateOf(expanded) }
+            LaunchedEffect(expanded, maxSheetHeight, peekHeight) {
+                val goal = if (expanded) maxSheetHeight.value else peekHeight.value
+                if (expanded != lastExpanded) {
+                    lastExpanded = expanded
+                    settled.animateTo(goal, springSpec)
+                } else if (!settled.isRunning) {
+                    settled.snapTo(goal)
+                }
+            }
             fun heightDpAt(offsetPx: Float): Float {
                 val height = settled.value - with(density) { offsetPx.toDp().value }
                 val upper = if (expandable || expanded) maxSheetHeight.value else peekHeight.value
@@ -166,15 +192,32 @@ internal fun LexiSheet(
                                     .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f), RoundedCornerShape(50)),
                             )
                             Spacer(Modifier.height(6.dp))
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (expandable) IconButton(onClick = { expanded = !expanded },
-                                    modifier = Modifier.semantics { contentDescription = toggleLabel }) { Chevron(!expanded) }
-                                IconButton(onClick = ::close,
-                                    modifier = Modifier.semantics { contentDescription = closeLabel }) {
-                                    Box(Modifier.size(32.dp).background(glass.insetFill, CircleShape),
-                                        contentAlignment = Alignment.Center) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    title,
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                headerActions?.invoke(this)
+                                if (expandable) IconButton(
+                                    onClick = { expanded = !expanded },
+                                    modifier = Modifier.semantics { contentDescription = toggleLabel },
+                                ) { Chevron(!expanded) }
+                                IconButton(
+                                    onClick = ::close,
+                                    modifier = Modifier.semantics { contentDescription = closeLabel },
+                                ) {
+                                    Box(
+                                        Modifier.size(32.dp).background(glass.insetFill, CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
                                         CrossMark(MaterialTheme.colorScheme.onSurface, Modifier.size(18.dp))
                                     }
                                 }

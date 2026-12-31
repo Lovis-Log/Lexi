@@ -27,6 +27,9 @@
 | **L-10** | 中文词（如「多管闲事」）流式查询时闪现「原型 / 美英音标框 / 常用释义」随后突变成候选卡 | 流式解析器仅按正则片段抓字段，未按 `queryType` 路由且核心字段未齐前就退出骨架屏 | 引入基于栈的状态机部分 JSON 解析器，精准推断 `zh_term` 并隔离嵌套例句；`StreamingLookupCard` 严格按 `queryType` 分支且核心结构未到前保持微光骨架 | `StreamingAndParallelLookupTest` 逐字符前缀断言中文词不泄漏 `lemma`/英文模板 |
 | **L-11** | AI 接口输入框退格时跳光标；API Key 掩码全选覆盖输入少于 12 字符被清空 | 双向同步直接重写字符串丢失光标；`usingSavedMask` 仅靠 `edited.length < 12` 判断退格，误伤全选后首字覆盖或短密钥粘贴 | 接口地址与密钥均改用 `TextFieldValue` 维护选区；掩码编辑改为先剔除 `'•'`，仅当结果为空且长度变短时视作清空，否则保留新文本 | 凡带掩码哨兵的密码框必须同时测「退格清空」「全选敲单字」「粘贴短密钥」三条路径 |
 | **L-12** | 查词结果页点「重试」丢弃了用户在结果搜索框里改过的词；结果页再查丢失返回栈 | `onRetry` 调了外层旧 `query/context` 的 `runLookup()`；结果页 `onSearch` 未 `rememberLocation` | `onRetry` 改用 `LookupInput(resultQuery, resultContext)`；结果页 `onSearch` 先 `rememberLocation(location())` | 区分主页 `query` 与结果页 `resultQuery`，结果页动作统一读 `resultQuery/resultContext` |
+| **L-19** | 照片取词框选页点击返回或系统手势退回时直接闪退退出整个 App（`IllegalArgumentException: Key 0:X was used multiple times`） | `PageContent` 只存 `photo: Boolean` 而分支读取外层可变 `cropPhotoUri != null`；退回把 `cropPhotoUri` 置空瞬间，`AnimatedContent` 退场帧与进场帧同时落入 `SaveableStateProvider(shown.stateKey)` 触发重复键崩溃 | 将 `photoUri: Uri?` 与 `cameraPath: String?` 存入 `PageContent`，退场帧维持在 `PhotoLookup` 分支不再落空，且 `active = shown == content` | `AnimatedContent` 内部路由分支严禁依赖外部会提前变为空的 mutableState，必须全部消费 `shown` 快照字段；真机退回实测 + `logcat -b crash` 必检 |
+| **L-20** | 在词库详情半屏打开「添加批注」输入文字后取消或返回，底层半屏剧烈上下乱跳 | `LexiSheet` 的 `BoxWithConstraints` 挂了 `.imePadding()` 且默认窗口受 IME 缩放，键盘起落每帧改变 `maxHeight` 并反复重启欠阻尼弹簧 `settled.animateTo(target, 0.73f)` | 非输入型 `LexiSheet` 去掉 `.imePadding()` 并对窗口设 `SOFT_INPUT_ADJUST_NOTHING`；仅在 `expanded` 切换时播弹簧，容器尺寸变化只 `snapTo` | 承载叠加输入弹窗的底层 Sheet 绝不能消费 IME 高度或对 `maxHeight` 播回弹弹簧 |
+| **L-21** | 词库/历史搜索弹出键盘时键盘上方出现大块纯白留白；查词结果页顶部「返回」下方无渐进虚化直接硬裁切 | 键盘弹起时 `imePadding()` 顶在键盘上缘，但 `bottomChromeHeight` 仍按隐藏在键盘后的 `dockBottom` 抹空 ~100dp 列表；查词结果页仍用 `Column { Header; weight(1f).verticalScroll }` 硬裁切 | 键盘可见时 `bottomSolidHeight` 归 `0.dp` 仅留 `28.dp` 半透渐进模糊（可隐约见下方条目）；查词结果/设置/复习页统一改全高 `Box` + `listLayer` + 上下渐进虚化 | 所有可滚动主页面统一采用无环 `listLayer` 全高叠层与 IME 感知底边虚化，严禁 `weight(1f)` 兄弟硬裁切 |
 
 ---
 
@@ -38,6 +41,7 @@
 | **L-14** | 对 `>1600px` 照片做全幅框选提交 AI 识图时，Compose 下一次重绘因 recycled bitmap 崩溃 | 不可变原图全幅裁剪时 `Bitmap.createBitmap(...)` 可能直接返回原 `bitmap` 引用，随后无条件执行 `cropped.recycle()` | 改为 `if (scaled !== cropped && cropped !== bitmap) cropped.recycle()` | 所有派生 Bitmap 回收前必须同时排除与原展示 Bitmap 的引用相等（`!== bitmap`） |
 | **L-15** | 扩充英文词表至 66,303 条后，输入生僻前缀触发 SymSpell 索引构建造成高内存峰值 | `deletes` 对全部 66k 词条生成 2 步删字键（百万级条目）并常驻内存；此外 6 条历史前缀匹配会挤掉精确词典词条 | `deletes` 限定为 `rank <= 25_000` 且长度 `3..24` 的常用词；个人历史仍优先，但在存在精确词典命中时预留 1 个席位（最多占 `MaxSuggestions - 1`） | 词库扩容后必须评估二级内存索引上界并在 `SearchSuggestionsTest` 回归 |
 | **L-16** | 流式输出期间根级 `LexiApp` 以 ~13 fps 全树高频重组；应用更新取消重下存在竞态 | `LookupTaskManager` 每次 75ms 预览回调都调用 `publish()` 刷新全局 `activeLookups`；`AppUpdates` 取消旧下载时未校验 `downloadJob === currentJob` | `LookupTaskManager` 仅在阶段跃迁（`Loading -> Streaming`）与起止时 `publish()`；`AppUpdates` 捕获当前 `currentJob` 比对后再回写状态 | 高频流只推送给单任务 `task.flow`，不广播到根级列表流；可取消任务须带实例/代际校验 |
+| **L-22** | 接入 Google Gemini 原生 API 时，旧凭据脱敏正则漏脱无分隔符的 `AIzaSy...` 密钥 | 旧正则 `(?:Bearer\s+\|sk\|AIza)[-_][A-Za-z0-9_.*-]+` 强制要求 `AIza` 后紧跟 `-`/`_`，而 Google API Key 直接以 `AIzaSy` 开头 | 改为 `(?:Bearer\s+\|sk[-_]\|AIza)[A-Za-z0-9_.*-]+` 并以请求头 `x-goog-api-key` 传参（严禁拼 URL query） | `ProviderApiTest` 单元测试固定断言 `AIzaSy...` 报错脱敏与原生 Gemini 请求不落入 query string |
 
 ---
 

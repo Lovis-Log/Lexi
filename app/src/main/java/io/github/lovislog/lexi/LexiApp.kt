@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -44,6 +45,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -51,6 +53,9 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -78,13 +83,17 @@ internal enum class Page(val label: LocalizedText) {
     SETTINGS(LocalizedText("设置", "Settings")),
 }
 
-private data class PageContent(
+internal data class PageContent(
     val page: Page,
     val history: Boolean,
     val resultVisit: Int?,
-    val photo: Boolean,
+    val photoUri: Uri?,
+    val cameraPath: String?,
     val stateKey: String,
-)
+) {
+    val isPhoto: Boolean get() = photoUri != null
+    val usesSaveableHolder: Boolean get() = photoUri == null && resultVisit == null
+}
 
 internal fun screenSlide(forward: Boolean, layoutDirection: LayoutDirection): ContentTransform {
     val direction = if (forward == (layoutDirection == LayoutDirection.Ltr)) 1 else -1
@@ -481,10 +490,13 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                     AtmosphereLayer(Modifier.matchParentSize()) { pointer }
                 }
 
+                val activePhotoUri = cropPhotoUri
                 val content = PageContent(
-                    page, history = page == Page.LOOKUP && historyOpen,
-                    resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && !showPhotoCrop },
-                    photo = showPhotoCrop,
+                    page = page,
+                    history = page == Page.LOOKUP && historyOpen,
+                    resultVisit = lookupVisit.takeIf { page == Page.LOOKUP && resultOpen && !historyOpen && activePhotoUri == null },
+                    photoUri = activePhotoUri,
+                    cameraPath = cropCameraPath.takeIf { activePhotoUri != null },
                     stateKey = pageKey(page, page == Page.LOOKUP && historyOpen),
                 )
                 AnimatedContent(
@@ -493,7 +505,7 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                     contentAlignment = Alignment.TopCenter,
                     transitionSpec = {
                         val isTopLevelTabSwitch = lastTransitionWasTab &&
-                            !initialState.photo && !targetState.photo
+                            !initialState.isPhoto && !targetState.isPhoto
                         if (isTopLevelTabSwitch) tabCrossfade()
                         else screenSlide(navigationForward, layoutDirection)
                     },
@@ -501,10 +513,10 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                 ) { shown ->
                     val modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth()
                     when {
-                        shown.photo && cropPhotoUri != null -> PhotoLookup(
-                            selectedUri = cropPhotoUri!!,
-                            cameraFilePath = cropCameraPath,
-                            active = showPhotoCrop,
+                        shown.photoUri != null -> PhotoLookup(
+                            selectedUri = shown.photoUri,
+                            cameraFilePath = shown.cameraPath,
+                            active = shown == content,
                             sending = photoSubmitted && lookup is LookupState.Loading,
                             completed = photoSubmitted && lookup is LookupState.Ready,
                             failure = (lookup as? LookupState.Failed)?.takeIf { photoSubmitted },
@@ -570,23 +582,46 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                 if (target.requestFocus()) keyboard?.show()
                                 pendingFocus = null
                             }
-                            Column(modifier.fillMaxHeight().imePadding().padding(horizontal = 18.dp)) {
-                                Row(
-                                    Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    TextButton(onClick = ::goBack, enabled = active) { Text(tr("← 返回", "← Back")) }
-                                    if (runningInBackground.isNotEmpty()) {
-                                        BackgroundLookupPill(
-                                            tasks = runningInBackground,
-                                            onOpen = ::openExistingOrRunning,
-                                        )
-                                    }
-                                }
+                            val resultLayer = rememberGraphicsLayer()
+                            val resultOrigin = remember { mutableStateOf(Offset.Zero) }
+                            var headerHeightDp by remember { mutableStateOf(58.dp) }
+                            val smoothHeaderHeight by animateDpAsState(
+                                headerHeightDp,
+                                spring(dampingRatio = 0.88f, stiffness = 420f),
+                                label = "Lookup result header height",
+                            )
+                            val bottomSolidTarget = if (keyboardVisible) 0.dp else (dockBottomInset - 44.dp).coerceAtLeast(0.dp)
+                            val bottomFadeHeight = if (keyboardVisible) 28.dp else 36.dp
+                            val bottomMinAlpha = if (keyboardVisible) 0.14f else 0.08f
+                            val bottomChromeHeight by animateDpAsState(
+                                bottomSolidTarget,
+                                spring(dampingRatio = 0.88f, stiffness = 420f),
+                                label = "Lookup result bottom chrome height",
+                            )
+                            Box(
+                                modifier.fillMaxHeight().imePadding()
+                                    .onGloballyPositioned { resultOrigin.value = it.positionInRoot() },
+                            ) {
                                 Column(
-                                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-                                        .padding(bottom = dockBottomInset + 20.dp),
+                                    Modifier.fillMaxSize()
+                                        .drawWithContent {
+                                            resultLayer.record { this@drawWithContent.drawContent() }
+                                            drawLayer(resultLayer)
+                                        }
+                                        .edgeListFadeMask(
+                                            topSolidHeight = smoothHeaderHeight,
+                                            topFadeHeight = 28.dp,
+                                            bottomSolidHeight = bottomChromeHeight,
+                                            bottomFadeHeight = bottomFadeHeight,
+                                            bottomMinAlpha = bottomMinAlpha,
+                                        )
+                                        .verticalScroll(scroll)
+                                        .padding(
+                                            start = 18.dp,
+                                            end = 18.dp,
+                                            top = smoothHeaderHeight + 4.dp,
+                                            bottom = if (keyboardVisible) 20.dp else dockBottomInset + 20.dp,
+                                        ),
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
                                     val showSuggestions = active && resultQueryFocused && keyboardVisible && input.text.isNotBlank()
@@ -641,6 +676,48 @@ internal fun LexiApp(model: LexiModel, openSettings: Boolean, onExit: () -> Unit
                                         onSaveNote = model::saveWithNote,
                                     )
                                 }
+
+                                TopEdgeFadeOverlay(
+                                    listLayer = resultLayer,
+                                    solidHeight = smoothHeaderHeight,
+                                    fadeHeight = 28.dp,
+                                    modifier = Modifier.align(Alignment.TopCenter),
+                                )
+
+                                Row(
+                                    Modifier.align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .onSizeChanged { size ->
+                                            val measured = with(density) { size.height.toDp() }
+                                            if (measured > 0.dp) headerHeightDp = measured
+                                        }
+                                        .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    HeaderGlassPillButton(
+                                        label = tr("‹ 返回", "‹ Back"),
+                                        backdropLayer = resultLayer,
+                                        backdropOrigin = { resultOrigin.value },
+                                        onClick = { if (active) goBack() },
+                                    )
+                                    if (runningInBackground.isNotEmpty()) {
+                                        BackgroundLookupPill(
+                                            tasks = runningInBackground,
+                                            onOpen = ::openExistingOrRunning,
+                                            backdropLayer = resultLayer,
+                                            backdropOrigin = { resultOrigin.value },
+                                        )
+                                    }
+                                }
+
+                                BottomEdgeFadeOverlay(
+                                    listLayer = resultLayer,
+                                    listOrigin = { resultOrigin.value },
+                                    solidHeight = bottomChromeHeight,
+                                    fadeHeight = bottomFadeHeight,
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
                             }
                         }
                         shown.history -> pageState.SaveableStateProvider(shown.stateKey) {
@@ -758,6 +835,8 @@ private fun BackgroundLookupPill(
     tasks: List<ActiveLookupSummary>,
     onOpen: (LookupInput) -> Unit,
     modifier: Modifier = Modifier,
+    backdropLayer: GraphicsLayer? = null,
+    backdropOrigin: (() -> Offset)? = null,
 ) {
     val first = tasks.firstOrNull() ?: return
     val colors = MaterialTheme.colorScheme
@@ -776,6 +855,8 @@ private fun BackgroundLookupPill(
         cornerRadius = 99.dp,
         variant = GlassVariant.CHROME,
         useSceneBackdrop = false,
+        customBackdrop = backdropLayer,
+        customBackdropOrigin = backdropOrigin,
     ) {
         Row(
             Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1063,7 +1144,7 @@ internal fun SelectionWindow(
 
 @Composable
 private fun BrandHeading(modifier: Modifier = Modifier) {
-    val slogan = tr("一词一境，温故知新", "Every word, in its living context.")
+    val slogan = tr("极简 AI 词典，让查词不止释义", "AI dictionary, beyond definitions.")
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             Icon(painterResource(R.drawable.lexi_icon), contentDescription = null,
@@ -1071,7 +1152,13 @@ private fun BrandHeading(modifier: Modifier = Modifier) {
         }
         Text("Lexi", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("|", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall)
-        Text(slogan, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Text(
+            slogan,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

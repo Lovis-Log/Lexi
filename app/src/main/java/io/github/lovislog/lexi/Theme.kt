@@ -335,3 +335,40 @@ internal fun CheckMark(color: Color, modifier: Modifier = Modifier) {
         drawLine(color, p2, p3, stroke, StrokeCap.Round)
     }
 }
+
+@Composable
+internal fun TrashMark(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(20.dp)) {
+        val u = size.width / 24f
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.8f * u,
+            cap = StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round,
+        )
+        // Top bar / lid
+        drawLine(color, Offset(4f, 6.5f) * u, Offset(20f, 6.5f) * u, stroke.width, StrokeCap.Round)
+        // Lid handle
+        val handle = androidx.compose.ui.graphics.Path().apply {
+            moveTo(9f * u, 6.5f * u)
+            lineTo(9.6f * u, 4.2f * u)
+            quadraticTo(10f * u, 3.2f * u, 11f * u, 3.2f * u)
+            lineTo(13f * u, 3.2f * u)
+            quadraticTo(14f * u, 3.2f * u, 14.4f * u, 4.2f * u)
+            lineTo(15f * u, 6.5f * u)
+        }
+        drawPath(handle, color, style = stroke)
+        // Tapered rounded bin body
+        val body = androidx.compose.ui.graphics.Path().apply {
+            moveTo(6.2f * u, 6.5f * u)
+            lineTo(7.4f * u, 19.2f * u)
+            quadraticTo(7.6f * u, 21f * u, 9.4f * u, 21f * u)
+            lineTo(14.6f * u, 21f * u)
+            quadraticTo(16.4f * u, 21f * u, 16.6f * u, 19.2f * u)
+            lineTo(17.8f * u, 6.5f * u)
+        }
+        drawPath(body, color, style = stroke)
+        // Subtle inner ribs
+        drawLine(color, Offset(10.2f, 10.6f) * u, Offset(10.5f, 17.2f) * u, 1.55f * u, StrokeCap.Round)
+        drawLine(color, Offset(13.8f, 10.6f) * u, Offset(13.5f, 17.2f) * u, 1.55f * u, StrokeCap.Round)
+    }
+}

@@ -153,6 +153,7 @@ internal fun HistoryPage(
     val allVisibleSelected = visibleIds.isNotEmpty() && selected.containsAll(visibleIds)
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val dockBottom = LocalDockBottomInset.current
     var headerHeightDp by remember { mutableStateOf(102.dp) }
     var manageBarHeightDp by remember { mutableStateOf(88.dp) }
@@ -161,8 +162,15 @@ internal fun HistoryPage(
         spring(dampingRatio = 0.88f, stiffness = 420f),
         label = "History header height",
     )
+    val bottomSolidTarget = when {
+        managing -> (manageBarHeightDp - 24.dp).coerceAtLeast(0.dp)
+        imeVisible -> 0.dp
+        else -> (dockBottom - 44.dp).coerceAtLeast(0.dp)
+    }
+    val bottomFadeHeight = if (imeVisible && !managing) 28.dp else 36.dp
+    val bottomMinAlpha = if (imeVisible && !managing) 0.14f else 0.08f
     val bottomChromeHeight by animateDpAsState(
-        if (managing) manageBarHeightDp else (dockBottom - 16.dp).coerceAtLeast(0.dp),
+        bottomSolidTarget,
         spring(dampingRatio = 0.88f, stiffness = 420f),
         label = "History bottom chrome height",
     )
@@ -186,14 +194,19 @@ internal fun HistoryPage(
                     topSolidHeight = smoothHeaderHeight,
                     topFadeHeight = 28.dp,
                     bottomSolidHeight = bottomChromeHeight,
-                    bottomFadeHeight = 32.dp,
+                    bottomFadeHeight = bottomFadeHeight,
+                    bottomMinAlpha = bottomMinAlpha,
                 ),
             state = listState,
             contentPadding = PaddingValues(
                 start = 18.dp,
                 end = 18.dp,
                 top = smoothHeaderHeight + 6.dp,
-                bottom = (if (managing) manageBarHeightDp else dockBottom) + 20.dp,
+                bottom = when {
+                    managing -> manageBarHeightDp + 18.dp
+                    imeVisible -> 18.dp
+                    else -> dockBottom + 20.dp
+                },
             ),
         ) {
                 if (visible.isEmpty()) item {
@@ -381,7 +394,7 @@ internal fun HistoryPage(
             listLayer = listLayer,
             listOrigin = { listOrigin.value },
             solidHeight = bottomChromeHeight,
-            fadeHeight = 32.dp,
+            fadeHeight = bottomFadeHeight,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
@@ -409,9 +422,11 @@ internal fun HistoryPage(
                     customBackdrop = listLayer,
                     customBackdropOrigin = { listOrigin.value },
                 ) {
+                    val deleteEnabled = selected.isNotEmpty() && !working
+                    val deleteLabel = tr("删除所选", "Delete selected")
                     Row(
                         Modifier.fillMaxWidth().padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty() && !working) {
@@ -419,10 +434,21 @@ internal fun HistoryPage(
                         }
                         FilledTonalButton(
                             onClick = { confirmDelete = true },
-                            enabled = selected.isNotEmpty() && !working,
+                            modifier = Modifier.width(56.dp).height(42.dp)
+                                .semantics { contentDescription = deleteLabel },
+                            enabled = deleteEnabled,
                             shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                            contentPadding = PaddingValues(0.dp),
                         ) {
-                            Text(tr("删除 (${selected.size})", "Delete (${selected.size})"))
+                            TrashMark(
+                                color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+                                modifier = Modifier.size(19.dp),
+                            )
                         }
                     }
                 }
@@ -433,8 +459,7 @@ internal fun HistoryPage(
     if (confirmClear || confirmDelete) {
         val title = if (confirmClear) tr("清空查询历史？", "Clear history?")
         else tr("删除选中的 ${selected.size} 条记录？", "Delete ${selected.size} selected records?")
-        val subtitle = if (confirmClear) tr("已加入词库的卡片不会被删除。", "Cards saved in your library will not be affected.")
-        else tr("删除后将无法恢复这些历史记录。", "Deleted history entries cannot be restored.")
+        val subtitle = if (confirmClear) tr("词库中已保存的词句不受影响。", "Saved library entries are unaffected.") else null
         LexiGlassDialog(
             title = title,
             subtitle = subtitle,

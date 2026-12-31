@@ -80,7 +80,6 @@ internal fun PhotoSourcePickerDialog(
 
     LexiGlassDialog(
         title = tr("照片查词", "Photo lookup"),
-        subtitle = tr("拍照或从相册选图后框选文字，发送给已配置的 AI 模型识图。", "Take or choose a photo, crop the text, and analyze with your AI model."),
         onDismiss = {
             pendingPhoto?.let { File(it).delete() }
             pendingPhoto = null
@@ -92,7 +91,6 @@ internal fun PhotoSourcePickerDialog(
             }
             GlassActionOptionRow(
                 title = tr("拍照识字", "Take photo"),
-                subtitle = tr("打开相机拍摄书页或屏幕文字", "Capture pages or screens"),
                 icon = { CameraMark(MaterialTheme.colorScheme.onPrimaryContainer) },
                 onClick = {
                     try {
@@ -112,7 +110,6 @@ internal fun PhotoSourcePickerDialog(
             )
             GlassActionOptionRow(
                 title = tr("从相册选择", "Choose from album"),
-                subtitle = tr("从系统相册挑选图片框选查词", "Pick an image to crop"),
                 icon = { GalleryMark(MaterialTheme.colorScheme.onPrimaryContainer) },
                 onClick = {
                     gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -197,12 +194,6 @@ internal fun PhotoLookup(
                     Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        tr("拖动选框移动，拖动四角调整大小。框内图片将发送给当前 AI 接口。",
-                            "Drag the selection or its corners to resize it. The cropped area goes to your AI endpoint."),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                     failure?.let { Text(it.message.display(), color = MaterialTheme.colorScheme.error) }
                     error?.let { Text(it.display(), color = MaterialTheme.colorScheme.error) }
                     if (sending || preparing) LinearProgressIndicator(Modifier.fillMaxWidth())

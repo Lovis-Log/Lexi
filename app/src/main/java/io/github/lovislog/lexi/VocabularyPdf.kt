@@ -19,46 +19,48 @@ import kotlin.math.ceil
 
 private const val PageWidth = 595
 private const val PageHeight = 842
-private const val A4Top = 51f
-private const val A4Side = 45.35f
-private const val A4Bottom = 56.69f
+private const val A4Top = 44f
+private const val A4Side = 42f
+private const val A4Bottom = 50f
 private const val ContentWidth = PageWidth - 2 * A4Side
 private const val ContentHeight = PageHeight - A4Top - A4Bottom
-private const val CardGap = 9f
-private const val BrandLine = "一词一境，温故知新"
-private const val NoData = "暂无"
+private const val CardGap = 12f
+private const val BrandLine = "极简 AI 词典，让查词不止释义"
 
-private val Ink = 0xFF1E293B.toInt()
-private val Secondary = 0xFF475569.toInt()
-private val Muted = 0xFF64748B.toInt()
-private val Border = 0xFFE2E8F0.toInt()
-private val Pale = 0xFFF8FAFE.toInt()
-private val Capsule = 0xFFF1F5F9.toInt()
-private val Purple = 0xFF6D28D9.toInt()
-private val Blue = 0xFF1A73E8.toInt()
+// Editorial monochrome ink scale + single cohesive Lexi accent for calm print hierarchy.
+private val Ink = 0xFF1D1D1F.toInt()
+private val BodyInk = 0xFF3A3A40.toInt()
+private val Secondary = 0xFF63636B.toInt()
+private val Muted = 0xFF8E8E93.toInt()
+private val Border = 0xFFE5E5EA.toInt()
+private val SoftPaper = 0xFFF7F7FA.toInt()
+private val PillNeutral = 0xFFF0F0F5.toInt()
+private val PdfAccent = 0xFF5B3FD1.toInt()
+private val PdfAccentSoft = 0xFFF3F0FE.toInt()
 
 internal fun writeVocabularyPdf(output: OutputStream, cards: List<SavedCard>) {
     val pages = mutableListOf(PdfBlock(ContentWidth))
     var current = pages.last()
-    current.stack(vocabularyHeader(cards, LocalDate.now()), 15f)
+    current.stack(vocabularyHeader(cards, LocalDate.now()), 16f)
 
     LibraryLanguage.entries.forEach { language ->
         val library = cards.filter { it.result.langGroup == language }
         if (library.isEmpty()) return@forEach
-        var languageHeading: PdfBlock? = languageHeading(language)
+        var languageHeading: PdfBlock? = languageHeading(language, library.size)
         LibrarySubType.entries.filter { it.language == language }.forEach { type ->
             val entries = library.filter { it.result.subType == type }
+            if (entries.isEmpty()) return@forEach
             var typeHeading: PdfBlock? = typeHeading(type)
             entries.forEach { entry ->
-                val card = vocabularyCard(entry.result)
+                val card = vocabularyCard(entry)
                 val headings = listOfNotNull(languageHeading, typeHeading)
-                val headingHeight = headings.sumOf { (it.height + CardGap).toDouble() }.toFloat()
+                val headingHeight = headings.sumOf { (it.height + 8f).toDouble() }.toFloat()
                 val scale = minOf(1f, (ContentHeight - headingHeight) / card.height)
                 if (current.height + headingHeight + card.height * scale > ContentHeight + 0.01f) {
                     current = PdfBlock(ContentWidth)
                     pages.add(current)
                 }
-                headings.forEach { current.stack(it, CardGap) }
+                headings.forEach { current.stack(it, 8f) }
                 current.stack(card, CardGap, scale)
                 languageHeading = null
                 typeHeading = null
@@ -67,8 +69,6 @@ internal fun writeVocabularyPdf(output: OutputStream, cards: List<SavedCard>) {
     }
     if (cards.isEmpty()) current.line("词库暂无已收录的词条。", color = Muted)
 
-    val footer = PdfBlock(ContentWidth)
-    footer.line("Lexi · $BrandLine", size = 9f, color = Muted)
     val pdf = PdfDocument()
     try {
         pages.forEachIndexed { index, content ->
@@ -77,10 +77,7 @@ internal fun writeVocabularyPdf(output: OutputStream, cards: List<SavedCard>) {
                 val canvas = page.canvas
                 canvas.drawColor(Color.WHITE)
                 content.draw(canvas, A4Side, A4Top)
-                footer.draw(canvas, A4Side, PageHeight - 34f)
-                PdfBlock(ContentWidth).apply {
-                    line("第 ${index + 1} 页 / 共 ${pages.size} 页", size = 9f, color = Muted, right = true)
-                }.draw(canvas, A4Side, PageHeight - 34f)
+                drawFooter(canvas, index + 1, pages.size)
             } finally {
                 pdf.finishPage(page)
             }
@@ -91,62 +88,73 @@ internal fun writeVocabularyPdf(output: OutputStream, cards: List<SavedCard>) {
     }
 }
 
-private fun vocabularyHeader(cards: List<SavedCard>, date: LocalDate) = PdfBlock(ContentWidth).apply {
-    val logoSize = 31.5f
-    operations.add { canvas -> drawLogo(canvas, 0f, 5f, logoSize) }
-    val brand = PdfBlock(230f).apply {
-        line(styledLine("Lexi", "  |  $BrandLine", firstColor = Ink, secondColor = Secondary, firstSize = 22),
-            size = 11f)
-        line("个人双语语境词库导出手册", size = 9.5f, color = Muted)
+private fun drawFooter(canvas: Canvas, pageIndex: Int, totalPages: Int) {
+    val ruleY = PageHeight - 38f
+    val rule = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Border; strokeWidth = 0.6f }
+    canvas.drawLine(A4Side, ruleY, PageWidth - A4Side, ruleY, rule)
+    val left = PdfBlock(ContentWidth).apply {
+        line("Lexi · $BrandLine", size = 9.2f, color = Muted)
     }
-    val meta = PdfBlock(168f).apply {
-        val month = date.monthValue.toString().padStart(2, '0')
-        val day = date.dayOfMonth.toString().padStart(2, '0')
-        line("导出日期：${date.year}年${month}月${day}日", color = Secondary, size = 9.5f, right = true)
-        line("词库范围：所选已收录词条", color = Secondary, size = 9.5f, right = true)
+    val right = PdfBlock(ContentWidth).apply {
+        line("$pageIndex / $totalPages", size = 9.2f, color = Muted, right = true)
     }
-    place(brand, logoSize + 10f, 0f)
-    place(meta, width - meta.width, maxOf(0f, brand.height - meta.height))
-    height = maxOf(logoSize + 5f, brand.height, meta.height) + 10f
-    rect(0f, height, width, 1.5f, Purple)
-    height += 13.5f
-
-    val englishCount = cards.count { it.result.langGroup == LibraryLanguage.EN }
-    val stats = listOf("词条总数" to "${cards.size} 条", "英文词库" to "$englishCount 条",
-        "中文词库" to "${cards.size - englishCount} 条", "调度引擎" to "FSRS-6")
-    val gap = 7f
-    val boxWidth = (width - gap * (stats.size - 1)) / stats.size
-    val tiles = stats.map { (label, value) ->
-        PdfBlock(boxWidth - 18f).apply {
-            line(label, size = 9.5f, color = Secondary)
-            line(value, size = 13f, bold = true, gap = 1f)
-        }
-    }
-    val tileHeight = tiles.maxOf { it.height } + 15f
-    tiles.forEachIndexed { index, tile ->
-        val x = index * (boxWidth + gap)
-        rect(x, height, boxWidth, tileHeight, Pale, radius = 6f, border = Border)
-        place(tile, x + 9f, height + 7f)
-    }
-    height += tileHeight
+    left.draw(canvas, A4Side, ruleY + 8f)
+    right.draw(canvas, A4Side, ruleY + 8f)
 }
 
-private fun languageHeading(language: LibraryLanguage) = PdfBlock(ContentWidth).apply {
-    val english = language == LibraryLanguage.EN
-    val text = PdfBlock(width - 22f).apply {
-        line("${if (english) "一" else "二"}、${language.zh}词库（${language.en}）", size = 14f, bold = true)
+private fun vocabularyHeader(cards: List<SavedCard>, date: LocalDate) = PdfBlock(ContentWidth).apply {
+    val logoSize = 29f
+    operations.add { canvas -> drawLogo(canvas, 0f, 2f, logoSize) }
+    val brand = PdfBlock(328f).apply {
+        line(
+            styledLine("Lexi", "   $BrandLine", firstColor = Ink, secondColor = Secondary, firstSize = 22),
+            size = 10.6f,
+        )
     }
-    height = text.height + 12f
-    rect(0f, 0f, width, height, Pale, radius = 4f)
-    rect(0f, 0f, 3f, height, if (english) Blue else Purple)
-    place(text, 12f, 6f)
+    val englishCount = cards.count { it.result.langGroup == LibraryLanguage.EN }
+    val chineseCount = cards.size - englishCount
+    val breakdown = buildList {
+        add("共 ${cards.size} 词")
+        if (englishCount > 0 && chineseCount > 0) {
+            add("英文 $englishCount")
+            add("中文 $chineseCount")
+        } else if (englishCount > 0) {
+            add("英文")
+        } else if (chineseCount > 0) {
+            add("中文")
+        }
+    }.joinToString(" · ")
+    val month = date.monthValue.toString().padStart(2, '0')
+    val day = date.dayOfMonth.toString().padStart(2, '0')
+    val meta = PdfBlock(144f).apply {
+        line("${date.year}年${month}月${day}日", size = 9.8f, color = Secondary, right = true)
+        line(breakdown, size = 9.5f, color = Muted, right = true, gap = 2f)
+    }
+    place(brand, logoSize + 10f, 2f)
+    place(meta, width - meta.width, 0f)
+    height = maxOf(logoSize + 4f, brand.height + 4f, meta.height) + 10f
+    rect(0f, height, width, 0.7f, Border)
+    rect(0f, height - 0.4f, 68f, 1.6f, PdfAccent)
+    height += 4f
+}
+
+private fun languageHeading(language: LibraryLanguage, count: Int) = PdfBlock(ContentWidth).apply {
+    val title = if (language == LibraryLanguage.EN) "一、英文词库" else "二、中文词库"
+    val text = PdfBlock(width - 24f).apply {
+        line(styledLine(title, "  ·  $count 词", firstColor = Ink, secondColor = Muted), size = 13.5f)
+    }
+    height = text.height + 11f
+    rect(0f, 0f, width, height, SoftPaper, radius = 5f)
+    rect(0f, 0f, 3f, height, PdfAccent, radius = 1.5f)
+    place(text, 12f, 5.5f)
 }
 
 private fun typeHeading(type: LibrarySubType) = PdfBlock(ContentWidth).apply {
-    line(type.zh, size = 10.5f, color = if (type.language == LibraryLanguage.EN) Blue else Purple, bold = true)
+    line(type.zh, size = 10.5f, color = PdfAccent, bold = true, gap = 2f)
 }
 
-private fun vocabularyCard(result: LookupResult): PdfBlock {
+private fun vocabularyCard(entry: SavedCard): PdfBlock {
+    val result = entry.result
     val answer = result.explanation
     val word = answer.wordAnalysis
     val sentence = answer.englishSentence
@@ -157,134 +165,277 @@ private fun vocabularyCard(result: LookupResult): PdfBlock {
     val pos = word?.posTags.orEmpty().filter(String::isNotBlank).joinToString(" / ")
         .ifBlank { answer.partOfSpeech.ifBlank { answer.senses.map { it.pos }.filter(String::isNotBlank).distinct().joinToString(" / ") } }
     val cefr = word?.cefrLevel.orEmpty().ifBlank { answer.cefr }
-    val headerTags = listOf(result.subType.label(), pos, cefr).filter(String::isNotBlank)
-    val senses = if (isSentence) {
-        listOf(Sense("用法",
-            sentence?.usageNoteEn.orEmpty().ifBlank { translation?.usageNoteEn.orEmpty() }
-                .ifBlank { answer.usageEn.takeIf { sentence == null && translation == null && !it.containsHan() }.orEmpty() },
-            listOfNotNull(translation?.primaryTranslation?.explanationZh, sentence?.toneAndScene, sentence?.grammarBreakdownZh)
-                .filter(String::isNotBlank).distinct().joinToString("  ").ifBlank { answer.meaningZh }))
-    } else answer.senses.ifEmpty { listOf(Sense(pos, answer.usageEn, answer.meaningZh)) }
-    val examples = answer.examples.ifEmpty {
-        if (isSentence) listOf(Example(answer.answerEn, if (chinese) result.chineseHeadword else answer.meaningZh))
-        else emptyList()
-    }
+    val headerTags = listOf(result.subType.zh, pos, cefr).filter(String::isNotBlank).distinct()
 
-    val inside = PdfBlock(ContentWidth - 22f).apply {
-        val tagWidth = minOf(width * 0.44f, headerTags.sumOf { (textWidth(it, 8f, true) + 16f).toDouble() }.toFloat())
+    val inside = PdfBlock(ContentWidth - 30f).apply {
+        // 1. Header: Headword + subtle tags + phonetics (lemma only when distinct from headword)
+        val tagWidth = minOf(width * 0.44f, headerTags.sumOf { (textWidth(it, 8.8f, true) + 15f).toDouble() }.toFloat())
         val tags = PdfBlock(tagWidth).apply {
-            pills(headerTags, size = 8f, alignmentRight = true, firstAccent = if (chinese) Purple else Blue)
+            pills(headerTags, size = 8.8f, alignmentRight = true, firstAccent = PdfAccent)
         }
-        val head = PdfBlock(width - tagWidth - 7f).apply {
-            line(title, size = 14f, bold = true)
-            if (!chinese) {
-                val ipa = phonetics(word?.phonetics?.us.orEmpty().ifBlank { answer.ipaUs.ifBlank { answer.ipa } },
-                    word?.phonetics?.uk.orEmpty().ifBlank { answer.ipaUk })
-                if (ipa.isNotBlank()) line(ipa, size = 9.5f, color = Secondary, gap = 1f)
-                word?.lemma?.let { line("原型  $it", size = 9.5f, color = Secondary, gap = 1f) }
+        val head = PdfBlock(width - tagWidth - 8f).apply {
+            line(title, size = if (isSentence) 14.5f else 17f, color = Ink, bold = true)
+            if (!chinese && !isSentence) {
+                val ipa = phonetics(
+                    word?.phonetics?.us.orEmpty().ifBlank { answer.ipaUs.ifBlank { answer.ipa } },
+                    word?.phonetics?.uk.orEmpty().ifBlank { answer.ipaUk },
+                )
+                val lemma = word?.lemma?.takeUnless { it.equals(title, ignoreCase = true) }
+                val subLine = listOfNotNull(
+                    ipa.takeIf(String::isNotBlank),
+                    lemma?.let { "原型 $it" },
+                ).joinToString("   ·   ")
+                if (subLine.isNotBlank()) line(subLine, size = 10f, color = Secondary, gap = 3f)
             }
         }
         place(head, 0f, 0f)
-        place(tags, width - tags.width, 0f)
-        height = maxOf(head.height, tags.height) + 7f
+        place(tags, width - tags.width, 1.5f)
+        height = maxOf(head.height, tags.height) + 9f
 
-        if (chinese) {
-            val equivalents = translation?.let {
-                listOf(EnglishEquivalent(it.primaryTranslation.en,
-                    usageLabelZh = it.primaryTranslation.tone.ifBlank { "首选译文" }, nuanceZh = it.primaryTranslation.explanationZh)) +
-                    it.alternativeTranslations.map { candidate ->
-                        EnglishEquivalent(candidate.en, usageLabelZh = candidate.tone, nuanceZh = candidate.noteZh)
+        // 2. Main body tailored to entry type — clear focal emphasis on key meaning/equivalents
+        when {
+            chinese && !isSentence -> {
+                val equivalents = result.englishEquivalents
+                    .filter { it.en.isNotBlank() && !it.en.containsHan() }
+                    .take(3)
+                if (equivalents.isNotEmpty()) {
+                    candidateRows(equivalents)
+                } else if (answer.answerEn.isNotBlank()) {
+                    line(answer.answerEn, size = 13f, color = PdfAccent, bold = true)
+                    if (answer.meaningZh.isNotBlank()) line(answer.meaningZh, size = 10.6f, color = BodyInk, gap = 2.5f)
+                }
+            }
+            translation != null -> {
+                val primary = translation.primaryTranslation
+                calloutBlock(PdfAccentSoft, PdfAccent) {
+                    line(primary.en, size = 13f, color = PdfAccent, bold = true)
+                    val metaText = listOf(primary.tone, primary.explanationZh).filter(String::isNotBlank).joinToString(" · ")
+                    if (metaText.isNotBlank()) line(metaText, size = 10.4f, color = BodyInk, gap = 3.5f)
+                }
+                val alts = translation.alternativeTranslations.filter { it.en.isNotBlank() }.take(2)
+                if (alts.isNotEmpty()) {
+                    height += 6f
+                    alts.forEachIndexed { idx, alt ->
+                        val prefix = if (alt.tone.isNotBlank()) "${alt.tone}  " else ""
+                        line(
+                            styledLine(prefix, alt.en, firstColor = Secondary, secondColor = Ink),
+                            size = 10.8f,
+                            gap = if (idx == 0) 0f else 3.5f,
+                        )
+                        if (alt.noteZh.isNotBlank()) line(alt.noteZh, size = 9.8f, color = Secondary, gap = 1.5f)
                     }
-            } ?: result.englishEquivalents
-            candidateGrid(equivalents.filter { it.en.isNotBlank() && !it.en.containsHan() }.take(3))
-        }
-
-        senses.forEachIndexed { index, sense ->
-            val number = "${index + 1}. ${sense.pos} ".replace("  ", " ")
-            val en = sense.en.ifBlank { "暂无英文用法说明".takeIf { isSentence } ?: NoData }
-            val zh = sense.zh.ifBlank { NoData }
-            val numbered = SpannableString("$number$en  $zh").apply {
-                setSpan(ForegroundColorSpan(Purple), 0, number.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(StyleSpan(Typeface.BOLD), 0, number.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(ForegroundColorSpan(Secondary), number.length + en.length + 2, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
-            line(numbered, gap = if (index == 0) 0f else 3f)
-            sense.example?.let {
-                line(it.en, size = 9.5f, gap = 1f)
-                line(it.zh, size = 9f, color = Secondary)
+            sentence != null || result.subType == LibrarySubType.SENTENCE -> {
+                val zh = sentence?.naturalTranslationZh?.ifBlank { answer.meaningZh } ?: answer.meaningZh
+                if (zh.isNotBlank()) {
+                    calloutBlock(SoftPaper, PdfAccent) {
+                        line(zh, size = 11.8f, color = Ink, bold = true)
+                        val note = listOfNotNull(
+                            sentence?.toneAndScene?.takeIf(String::isNotBlank),
+                            sentence?.grammarBreakdownZh?.takeIf(String::isNotBlank),
+                        ).distinct().joinToString("  ")
+                        if (note.isNotBlank()) line(note, size = 10.2f, color = Secondary, gap = 3.5f)
+                    }
+                }
+                val typos = sentence?.typos.orEmpty()
+                if (typos.isNotEmpty()) {
+                    height += 6f
+                    val typoText = typos.joinToString("；") { "${it.original} → ${it.suggestion}" }
+                    line(styledLine("拼写提示  ", typoText, firstColor = PdfAccent, secondColor = BodyInk), size = 10.2f)
+                }
             }
-        }
-        word?.culturalNoteZh?.let { line("文化背景  $it", size = 9.5f, color = Secondary, gap = 4f) }
-
-        height += 7f
-        val exampleBox = PdfBlock(width - 16f).apply {
-            if (examples.isEmpty()) line("场景例句：$NoData", size = 9.5f, color = Secondary)
-            examples.forEachIndexed { index, example ->
-                line(example.en.ifBlank { NoData }, size = 10f, gap = if (index == 0) 0f else 4.5f)
-                line(example.zh.ifBlank { NoData }, size = 9.5f, color = Secondary)
-            }
-        }
-        rect(0f, height, width, exampleBox.height + 12f, Pale, radius = 6f)
-        place(exampleBox, 8f, height + 5f)
-        height += exampleBox.height + 18f
-
-        val sceneLabel = "同境表达："
-        val labelWidth = textWidth(sceneLabel, 9.5f, false) + 3f
-        val companions = answer.sceneCompanions.map { "${it.en} ${it.zh}" }.ifEmpty { listOf(NoData) }
-        val chips = PdfBlock(width - labelWidth).apply { pills(companions, size = 9f) }
-        val label = PdfBlock(labelWidth).apply { line(sceneLabel, size = 9.5f, color = Secondary) }
-        place(label, 0f, height + 2f)
-        place(chips, labelWidth, height)
-        height += maxOf(label.height + 2f, chips.height)
-    }
-
-    return PdfBlock(ContentWidth).apply {
-        height = inside.height + 19f
-        rect(0.4f, 0.4f, width - 0.8f, height - 0.8f, Color.WHITE, radius = 8f, border = Border)
-        place(inside, 11f, 9f)
-    }
-}
-
-private fun PdfBlock.candidateGrid(candidates: List<EnglishEquivalent>) {
-    val gap = 6f
-    val cellWidth = (width - gap) / 2f
-    val entries = candidates.ifEmpty { listOf(EnglishEquivalent(NoData)) }
-    entries.chunked(2).forEach { row ->
-        val tiles = row.map { candidate ->
-            PdfBlock(cellWidth - 14f).apply {
-                line(styledLine(candidate.en, candidate.usageLabelZh.takeIf(String::isNotBlank)?.let { "  $it" }.orEmpty(), Purple, Secondary))
-                val ipa = phonetics(candidate.phoneticUs, candidate.phoneticUk)
-                if (ipa.isNotBlank()) line(ipa, size = 9f, color = Secondary, gap = 1f)
-                if (candidate.nuanceZh.isNotBlank()) line(candidate.nuanceZh, size = 10f, gap = 1f)
-                candidate.example?.let {
-                    line(it.en, size = 9.5f, gap = 1f)
-                    line(it.zh, size = 9f, color = Secondary)
+            else -> {
+                // English Word / Phrase: Clear numbered senses with bold Chinese core meaning first,
+                // then crisp English nuance below — effortless scanning rhythm.
+                val senses = answer.senses.ifEmpty { listOf(Sense(pos, answer.usageEn, answer.meaningZh)) }
+                senses.forEachIndexed { index, sense ->
+                    val prefix = if (sense.pos.isNotBlank()) "${index + 1}. ${sense.pos}  " else "${index + 1}. "
+                    val zh = sense.zh.trim()
+                    val en = sense.en.trim()
+                    if (zh.isNotBlank()) {
+                        line(
+                            styledLine(prefix, zh, firstColor = PdfAccent, secondColor = Ink, secondBold = true),
+                            size = 11.6f,
+                            gap = if (index == 0) 0f else 6.5f,
+                        )
+                        if (en.isNotBlank()) {
+                            line(en, size = 10.3f, color = BodyInk, gap = 2f)
+                        }
+                    } else if (en.isNotBlank()) {
+                        line(
+                            styledLine(prefix, en, firstColor = PdfAccent, secondColor = Ink, secondBold = true),
+                            size = 11.2f,
+                            gap = if (index == 0) 0f else 6.5f,
+                        )
+                    }
+                    sense.example?.let { ex ->
+                        if (ex.en.isNotBlank()) {
+                            line(highlightTerm(ex.en, title), size = 10.2f, color = BodyInk, gap = 2.5f)
+                            if (ex.zh.isNotBlank()) line(ex.zh, size = 9.7f, color = Secondary, gap = 1f)
+                        }
+                    }
                 }
             }
         }
-        val tileHeight = tiles.maxOf { it.height } + 12f
-        tiles.forEachIndexed { index, tile ->
-            val x = index * (cellWidth + gap)
-            rect(x, height, cellWidth, tileHeight, Pale, radius = 5f, border = Border)
-            place(tile, x + 7f, height + 6f)
+
+        // 3. Grammar skeleton & Core image (concise study focus for words/phrases)
+        val grammar = word?.grammarSkeleton.orEmpty().filter(String::isNotBlank).take(3).joinToString("  ·  ")
+            .ifBlank { answer.grammar.trim() }
+        val coreImage = word?.let {
+            listOf(it.coreImage.zh, it.coreImage.en).filter(String::isNotBlank).joinToString(" — ")
+        }.orEmpty().ifBlank { answer.imagery.trim() }
+        if (!isSentence && (grammar.isNotBlank() || coreImage.isNotBlank())) {
+            height += 8f
+            calloutBlock(SoftPaper, PdfAccent) {
+                if (grammar.isNotBlank()) {
+                    line(styledLine("语法骨架  ", grammar, firstColor = PdfAccent, secondColor = BodyInk), size = 10.1f)
+                }
+                if (coreImage.isNotBlank()) {
+                    line(
+                        styledLine("核心意象  ", coreImage, firstColor = PdfAccent, secondColor = BodyInk),
+                        size = 10.1f,
+                        gap = if (grammar.isNotBlank()) 3.5f else 0f,
+                    )
+                }
+            }
         }
-        height += tileHeight + gap
+
+        // 4. Contextual examples (omit completely if empty or already duplicated in Chinese candidates)
+        val senseExamples = answer.senses.mapNotNull { it.example?.en?.trim()?.lowercase() }.toSet()
+        val extraExamples = answer.examples
+            .filter { it.en.isNotBlank() && it.en.trim().lowercase() !in senseExamples }
+            .take(2)
+        if (extraExamples.isNotEmpty() && !chinese) {
+            height += 8f
+            val box = PdfBlock(width - 20f).apply {
+                line("场景例句", size = 9.2f, color = PdfAccent, bold = true)
+                extraExamples.forEachIndexed { idx, ex ->
+                    line(highlightTerm(ex.en, title), size = 10.7f, color = Ink, gap = if (idx == 0) 3.5f else 5.5f)
+                    if (ex.zh.isNotBlank()) line(ex.zh, size = 10f, color = Secondary, gap = 1.5f)
+                }
+            }
+            rect(0f, height, width, box.height + 15f, SoftPaper, radius = 6f)
+            place(box, 10f, height + 7.5f)
+            height += box.height + 15f
+        }
+
+        // 5. High-frequency collocations & scene companions (only when non-empty — zero "暂无" clutter!)
+        val collocations = word?.collocations.orEmpty()
+            .filter { it.phrase.isNotBlank() }
+            .take(4)
+            .map { if (it.meaningZh.isNotBlank()) "${it.phrase} ${it.meaningZh}" else it.phrase }
+        if (collocations.isNotEmpty()) {
+            height += 8f
+            inlinePillStrip("高频搭配", collocations)
+        }
+        val companions = answer.sceneCompanions
+            .filter { it.en.isNotBlank() }
+            .take(5)
+            .map { if (it.zh.isNotBlank()) "${it.en} ${it.zh}" else it.en }
+        if (companions.isNotEmpty()) {
+            height += 7f
+            inlinePillStrip("同境表达", companions)
+        }
+
+        // 6. User's personal note (exported when present!)
+        val personalNote = entry.note?.trim().orEmpty()
+        if (personalNote.isNotEmpty()) {
+            height += 8f
+            calloutBlock(PdfAccentSoft, PdfAccent) {
+                line(styledLine("个人批注  ", personalNote, firstColor = PdfAccent, secondColor = Ink), size = 10.4f)
+            }
+        }
     }
-    height += 2f
+
+    return PdfBlock(ContentWidth).apply {
+        height = inside.height + 26f
+        rect(0.4f, 0.4f, width - 0.8f, height - 0.8f, Color.WHITE, radius = 8f, border = Border)
+        place(inside, 15f, 13f)
+    }
+}
+
+private fun PdfBlock.calloutBlock(bgColor: Int, barColor: Int, build: PdfBlock.() -> Unit) {
+    val inner = PdfBlock(width - 22f).apply(build)
+    if (inner.height <= 0f) return
+    val blockHeight = inner.height + 14f
+    rect(0f, height, width, blockHeight, bgColor, radius = 5.5f)
+    rect(0f, height, 2.8f, blockHeight, barColor, radius = 1.4f)
+    place(inner, 12f, height + 7f)
+    height += blockHeight
+}
+
+private fun PdfBlock.inlinePillStrip(labelText: String, items: List<String>) {
+    val prefix = "$labelText  "
+    val labelWidth = textWidth(prefix, 9.6f, true) + 3f
+    val label = PdfBlock(labelWidth).apply { line(labelText, size = 9.6f, color = Muted, bold = true) }
+    val chips = PdfBlock(width - labelWidth).apply { pills(items, size = 9.4f) }
+    place(label, 0f, height + 3f)
+    place(chips, labelWidth, height)
+    height += maxOf(label.height + 3.5f, chips.height)
+}
+
+/**
+ * Full-width airy candidate rows for Chinese terms so long English phrases and IPA never wrap awkwardly.
+ */
+private fun PdfBlock.candidateRows(candidates: List<EnglishEquivalent>) {
+    candidates.forEachIndexed { idx, candidate ->
+        val tile = PdfBlock(width - 22f).apply {
+            val tagPart = candidate.usageLabelZh.takeIf(String::isNotBlank)?.let { "   ·   $it" }.orEmpty()
+            line(
+                styledLine(candidate.en, tagPart, firstColor = PdfAccent, secondColor = Secondary),
+                size = 12.5f,
+            )
+            val ipa = phonetics(candidate.phoneticUs, candidate.phoneticUk)
+            if (ipa.isNotBlank()) line(ipa, size = 9.8f, color = Secondary, gap = 2.5f)
+            if (candidate.nuanceZh.isNotBlank()) line(candidate.nuanceZh, size = 10.7f, color = Ink, gap = 3.5f)
+            candidate.example?.let { ex ->
+                if (ex.en.isNotBlank()) {
+                    line(highlightTerm(ex.en, candidate.en), size = 10.2f, color = BodyInk, gap = 3.5f)
+                    if (ex.zh.isNotBlank()) line(ex.zh, size = 9.7f, color = Secondary, gap = 1f)
+                }
+            }
+        }
+        val boxHeight = tile.height + 15f
+        rect(0f, height, width, boxHeight, if (idx == 0) PdfAccentSoft else SoftPaper, radius = 6f, border = if (idx == 0) null else Border)
+        if (idx == 0) rect(0f, height, 2.8f, boxHeight, PdfAccent, radius = 1.4f)
+        place(tile, 12f, height + 7.5f)
+        height += boxHeight + if (idx < candidates.lastIndex) 7f else 0f
+    }
+}
+
+private fun highlightTerm(sentence: String, term: String): CharSequence {
+    val clean = term.trim()
+    if (clean.length < 2 || clean.containsHan() || clean.length > 40) return sentence
+    val match = Regex("\\b${Regex.escape(clean)}\\w*", RegexOption.IGNORE_CASE).find(sentence) ?: return sentence
+    return SpannableString(sentence).apply {
+        setSpan(StyleSpan(Typeface.BOLD), match.range.first, match.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        setSpan(ForegroundColorSpan(Ink), match.range.first, match.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 }
 
 private fun phonetics(us: String, uk: String): String =
     listOf("US" to us, "UK" to uk).mapNotNull { (label, text) ->
         formatIpa(text).takeIf(String::isNotBlank)?.let { "$label $it" }
-    }.joinToString(" · ")
+    }.joinToString("  ·  ")
 
 private fun styledLine(
-    first: String, rest: String, firstColor: Int, secondColor: Int, firstSize: Int? = null,
+    first: String,
+    rest: String,
+    firstColor: Int,
+    secondColor: Int,
+    firstSize: Int? = null,
+    secondBold: Boolean = false,
 ): CharSequence = SpannableString(first + rest).apply {
     setSpan(ForegroundColorSpan(firstColor), 0, first.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     setSpan(StyleSpan(Typeface.BOLD), 0, first.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
     firstSize?.let { setSpan(android.text.style.AbsoluteSizeSpan(it), 0, first.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
-    if (rest.isNotEmpty()) setSpan(ForegroundColorSpan(secondColor), first.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    if (rest.isNotEmpty()) {
+        setSpan(ForegroundColorSpan(secondColor), first.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        if (secondBold) {
+            setSpan(StyleSpan(Typeface.BOLD), first.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
 }
 
 private class PdfBlock(val width: Float) {
@@ -292,13 +443,17 @@ private class PdfBlock(val width: Float) {
     val operations = mutableListOf<(Canvas) -> Unit>()
 
     fun line(
-        text: CharSequence, size: Float = 10.5f, color: Int = Ink,
-        bold: Boolean = false, right: Boolean = false, gap: Float = 0f,
+        text: CharSequence,
+        size: Float = 10f,
+        color: Int = Ink,
+        bold: Boolean = false,
+        right: Boolean = false,
+        gap: Float = 0f,
     ) {
         if (text.isBlank()) return
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, textPaint(size, color, bold), width.toInt().coerceAtLeast(1))
             .setIncludePad(false)
-            .setLineSpacing(0f, 1.28f)
+            .setLineSpacing(0f, 1.36f)
             .setAlignment(if (right) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL)
             .build()
         val top = height + gap
@@ -312,22 +467,18 @@ private class PdfBlock(val width: Float) {
     }
 
     fun pills(labels: List<String>, size: Float, alignmentRight: Boolean = false, firstAccent: Int? = null) {
-        val gap = 4f
+        val gap = 4.5f
         val pills = labels.mapIndexed { index, label ->
             val accent = firstAccent.takeIf { index == 0 }
-            val pillWidth = minOf(width, ceil(textWidth(label, size, true)) + 10f)
+            val pillWidth = minOf(width, ceil(textWidth(label, size, accent != null)) + 11f)
             val pill = PdfBlock(pillWidth)
-            val text = PdfBlock(pillWidth - 10f).apply {
-                line(label, size = size, color = accent ?: Secondary, bold = true)
+            val text = PdfBlock(pillWidth - 11f).apply {
+                line(label, size = size, color = accent ?: BodyInk, bold = accent != null)
             }
-            pill.height = text.height + 6f
-            val fill = when (accent) {
-                Purple -> 0xFFF3E8FF.toInt()
-                Blue -> 0xFFEFF6FF.toInt()
-                else -> Capsule
-            }
-            pill.rect(0f, 0f, pillWidth, pill.height, fill, radius = 5f)
-            pill.place(text, 5f, 3f)
+            pill.height = text.height + 5.5f
+            val fill = if (accent != null) PdfAccentSoft else PillNeutral
+            pill.rect(0f, 0f, pillWidth, pill.height, fill, radius = 4.5f)
+            pill.place(text, 5.5f, 2.75f)
             pill
         }
         val rows = mutableListOf<MutableList<PdfBlock>>()
@@ -356,7 +507,7 @@ private class PdfBlock(val width: Float) {
     fun rect(x: Float, y: Float, w: Float, h: Float, color: Int, radius: Float = 0f, border: Int? = null) {
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
         val outline = border?.let {
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = it; style = Paint.Style.STROKE; strokeWidth = 0.7f }
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = it; style = Paint.Style.STROKE; strokeWidth = 0.65f }
         }
         operations.add { canvas ->
             canvas.drawRoundRect(x, y, x + w, y + h, radius, radius, fill)
@@ -399,7 +550,7 @@ private fun drawLogo(canvas: Canvas, x: Float, y: Float, size: Float) {
     paint.color = 0xFFEDE9FE.toInt()
     canvas.drawRoundRect(9f, 5f, 37f, 38f, 6f, 6f, paint)
     paint.style = Paint.Style.STROKE
-    paint.color = 0xFF7C3AED.toInt()
+    paint.color = PdfAccent
     paint.strokeWidth = 2f
     canvas.drawRoundRect(9f, 5f, 37f, 38f, 6f, 6f, paint)
     paint.style = Paint.Style.FILL
@@ -415,7 +566,7 @@ private fun drawLogo(canvas: Canvas, x: Float, y: Float, size: Float) {
     val monogram = Path().apply { moveTo(13.5f, 16f); lineTo(13.5f, 29.5f); lineTo(23.5f, 29.5f) }
     canvas.drawPath(monogram, paint)
     paint.style = Paint.Style.FILL
-    paint.color = 0xFF7C3AED.toInt()
+    paint.color = PdfAccent
     canvas.drawCircle(25.5f, 15.5f, 2.6f, paint)
     canvas.restore()
 }

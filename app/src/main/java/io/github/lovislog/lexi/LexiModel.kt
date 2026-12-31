@@ -350,20 +350,45 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var pendingPdfIds: List<String> = emptyList()
+    private var pendingPdfFile: java.io.File? = null
+    private var pendingPdfCount: Int = 0
 
-    fun preparePdfExport(ids: List<String>) {
+    suspend fun generatePdfPreview(ids: List<String>): Pair<java.io.File, Int> =
+        repository.generatePdfPreviewFile(application.cacheDir, ids)
+
+    fun preparePdfExport(ids: List<String>, previewFile: java.io.File? = null, cardCount: Int = ids.size) {
         pendingPdfIds = ids
+        pendingPdfFile = previewFile
+        pendingPdfCount = cardCount
     }
 
-    fun finishPdfExport(uri: Uri?) {
+    fun finishPdfExport(uri: Uri?): Boolean {
         val ids = pendingPdfIds
+        val file = pendingPdfFile
+        val count = pendingPdfCount
         pendingPdfIds = emptyList()
-        if (uri == null) return
+        pendingPdfFile = null
+        pendingPdfCount = 0
+        if (uri == null) return false
+        if (file != null && file.exists()) {
+            exportPreviewedPdf(file, count, uri)
+            return true
+        }
         if (ids.isEmpty()) {
             showNotice(LocalizedText("请重新选择要导出的词卡。", "Select the cards to export again."))
-            return
+            return false
         }
         exportPdf(uri, ids)
+        return true
+    }
+
+    private fun exportPreviewedPdf(source: java.io.File, count: Int, uri: Uri) = action {
+        try {
+            repository.copyPdfFile(source, uri)
+            mutableNotice.value = LocalizedText("已导出 $count 张卡片至 PDF", "Exported $count cards to PDF")
+        } finally {
+            source.delete()
+        }
     }
 
     private fun exportPdf(uri: Uri, ids: List<String>) = action {

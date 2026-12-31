@@ -21,7 +21,7 @@ Before making substantive edits, read this file and [docs/defect-ledger.md](docs
 
 3. **Credential Security & Network Boundaries (`ProviderSettings.kt`, `LookupService.kt`, `AndroidManifest.xml`)**
    - API keys stay AES-GCM encrypted via Android Keystore inside `noBackupFilesDir` DataStore (`android:allowBackup="false"`, no cleartext traffic).
-   - `ProviderConfig.toString()` omits keys; provider errors redact credentials; endpoint URLs require HTTPS with redirects disabled.
+   - `ProviderConfig.toString()` omits keys; provider errors redact credentials (`Bearer`, `sk-`, `AIza`); endpoint URLs require HTTPS with redirects disabled. Supports OpenAI-compatible endpoints (DeepSeek, OpenAI, Gemini `/v1beta/openai`) and native Google Gemini REST/SSE (`/v1beta` with `x-goog-api-key`, never query-string keys).
    - Any UI coroutine calling `loadSavedApiKey()` MUST catch `Exception` (rethrowing `CancellationException`) because Keystore decryption failure throws `LookupFailure`.
 
 4. **Bilingual Offline Lexicons & Bounded SymSpell (`SearchSuggestions.kt`, `tools/build_search_lexicon.py`)**
@@ -33,20 +33,24 @@ Before making substantive edits, read this file and [docs/defect-ledger.md](docs
    - Strict acyclic layer graph: `ambientLayer` → `sceneLayer` → external floating dock / `Dialog`-based `LexiSheet` / `LexiGlassDialog`.
    - Page-internal floating chrome (`LibraryPage`, `HistoryPage` headers, toggles, search bars, bottom manage bars) MUST NEVER sample `backdrop.scene` (causes fatal HWUI native stack overflow on Android 17). Sample only the sibling `listLayer` recorded on `LazyColumn`.
    - Whenever `BlurredBackdrop` samples `customBackdrop` (`listLayer`), draw `backdrop.ambient` FIRST before `customBackdrop` so transparent `LazyColumn` padding never turns opaque black through the AGSL `alpha = 1.0` shader.
-   - Keep top and bottom progressive blur fades symmetric (`Modifier.edgeListFadeMask` + `TopEdgeFadeOverlay` + `BottomEdgeFadeOverlay` with `-(position.value - listOrigin())` translation). Float manage bottom bars inside the full-height `Box` — never as a `Column` sibling that hard-clips the list.
+   - Keep top and bottom progressive blur fades symmetric (`Modifier.edgeListFadeMask` + `TopEdgeFadeOverlay` + `BottomEdgeFadeOverlay` with `-(position.value - listOrigin())` translation) across all scrollable pages (`LookupResult`, `LibraryPage`, `HistoryPage`, `SettingsPage`, `ReviewPage`, `PdfPreviewDialog`). When IME is visible, drop `bottomSolidHeight` to `0.dp` with a soft compact fade (`28.dp`, subtle translucent min alpha) so no dead whitespace appears above the keyboard. Float manage bottom bars inside the full-height `Box` — never as a `Column` sibling that hard-clips the list.
 
 ---
 
 ## 2. UI / UX Contracts (Single Source of Truth)
 
-- **Zero `placeholder` clutter**: Every search box and text input omits placeholder text while preserving semantic `contentDescription` / `aria-label`.
+- **Zero `placeholder` & micro-copy clutter**: Every search box and text input omits placeholder text while preserving semantic `contentDescription` / `aria-label`; dialogs and photo cropper omit obvious explanatory subtitles (Apple HIG minimalism).
 - **Library & History controls**:
   - Library uses ONE language toggle (`All | English | Chinese` — no Word/Phrase/Sentence bar), top-right `[🔍]` collapsible search circle + `[Manage]` Liquid Glass pill + permanently anchored `[⇵]` double-chevron collapse/expand circle (stays visible in manage mode too).
   - History uses clean title `History` / `历史`, top-right `[🔍]` collapsible search circle + `[Manage]` pill, and keeps the exact same flat row structure across normal and manage modes.
   - Both tapping `Manage` and long-pressing a card enter in-place manage mode with zero vertical list jump; `selectedIds` MUST NOT key `rememberSaveable(managing)` (clear via `LaunchedEffect(managing) { if (!managing) ... }` so long-press keeps `1 selected`).
-- **Lookup Result & Notes**:
+  - Manage bottom bar uses a pure trash-can icon button (`TrashMark`, no text) for delete; when `reviewEnabled == false`, hide Pause/Resume buttons (showing only a compact centered glass delete pill) and hide the FSRS memory-state section in `LibraryDetail`.
+- **Lookup Result, Detail Sheet & PDF Preview**:
   - `StreamingLookupCard` renders strictly by `queryType` (`zh_term` / `zh_sentence` / `en_sentence` / `word`) and stays on shimmer until `hasCoreContent` — Chinese terms never flash English word templates.
   - Favorite toggle is a single SF Symbols–style rounded golden 5-pointed star in the card header ONLY; the bottom card is strictly for personal notes (auto-saving to library when a note is saved).
+  - `LibraryDetail` places the Note pill (`添加批注`/`编辑批注`) directly in the `LexiSheet` header bar next to expand/close; `LexiSheet` defaults to pseudo-fullscreen (`initiallyExpanded = true`), uses `SOFT_INPUT_ADJUST_NOTHING` (no `.imePadding()`), and snaps on container-size changes so stacked modal dialogs never bounce the underlying sheet. Fresh installs default to `reviewEnabled = false` (pure dictionary 3-tab dock).
+  - `AnimatedContent` routing snapshots (`PageContent`) carry `photoUri`/`cameraPath` directly instead of branching on external mutable state so outgoing transitions never collide on `SaveableStateProvider`.
+  - PDF export (`Settings → 词库导出与备份 → 导出 PDF`) uses a `TriStateCheckbox` date-row picker (`PdfCardPickerSheet`), editorial A4 typography (`VocabularyPdf.kt`), and opens `PdfPreviewDialog` rendering the exact A4 PDF via `PdfRenderer` before saving the previewed file.
   - Confirmation notices auto-dismiss in ~1.15 s; Back on Lookup Home exits directly with no confirmation dialog; Settings Back collapses all expanded accordions at once.
 - **Physics & Geometry**:
   - `LookupOrb` center magnifying glass enforces `scaleX == scaleY` on every frame (never squashes horizontally/vertically).
@@ -54,7 +58,7 @@ Before making substantive edits, read this file and [docs/defect-ledger.md](docs
   - `LexiGlassDialog` freezes IME bottom inset before closing to prevent bounce when dismissing with keyboard open.
 - **Official Website (`website/`)**:
   - Deployed via Cloudflare Pages at `https://lexi.lovismind.top` (feedback: `lexi@lovismind.top`), strict CSP in `website/_headers` (no inline `<style>`/`<script>`).
-  - Anti-plastic Apple craft only (neutral hardware & typography, zero glossy cartoon gradients, tasteful examples like `心照不宣 / tacit`, faithful v0.3.0 interactive phone demo).
+  - Anti-plastic Apple craft only (neutral hardware & typography, zero glossy cartoon gradients, tasteful examples like `心照不宣 / tacit`, faithful v0.3.1 interactive phone demo defaulting to Review OFF / 3-tab dock).
 
 ---
 

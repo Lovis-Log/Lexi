@@ -552,8 +552,8 @@ private fun LookupBottomNoteCard(
 }
 
 @Composable
-private fun NoteMark(color: Color) {
-    Canvas(Modifier.size(18.dp)) {
+internal fun NoteMark(color: Color, modifier: Modifier = Modifier.size(18.dp)) {
+    Canvas(modifier) {
         val u = size.width / 24f
         val stroke = Stroke(1.8f * u, cap = StrokeCap.Round)
         drawLine(color, Offset(15.5f, 4.5f) * u, Offset(19.5f, 8.5f) * u, stroke.width, StrokeCap.Round)

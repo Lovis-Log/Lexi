@@ -34,15 +34,33 @@ internal enum class ReasoningEffort(val value: String?) {
 }
 
 private val openAiReasoningModel = Regex("""gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?""")
+private val gemini25FlashModel = Regex("""(?:models/)?gemini-2\.5-flash(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
+private val gemini25ProModel = Regex("""(?:models/)?gemini-2\.5-pro(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
+private val gemini3Model = Regex("""(?:models/)?gemini-3(?:\.\d+)?(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
 
-internal fun reasoningOptions(base: String, model: String): List<ReasoningEffort> = when (providerRoot(base)?.host) {
-    "api.deepseek.com" -> if (model in setOf("deepseek-flash", "deepseek-v4-pro")) {
-        listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
-    } else emptyList()
-    "api.openai.com" -> if (openAiReasoningModel.matches(model)) {
-        listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-    } else emptyList()
-    else -> emptyList()
+internal fun isGemini3Model(model: String): Boolean = gemini3Model.matches(model.trim())
+
+internal fun reasoningOptions(base: String, model: String): List<ReasoningEffort> {
+    val host = providerRoot(base)?.host?.lowercase()
+    val protocol = providerProtocol(base)
+    return when {
+        host == "api.deepseek.com" -> if (model in setOf("deepseek-flash", "deepseek-v4-pro")) {
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
+        } else emptyList()
+        host == "api.openai.com" -> if (openAiReasoningModel.matches(model)) {
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+        } else emptyList()
+        host == "generativelanguage.googleapis.com" || protocol == ProviderProtocol.GEMINI_NATIVE -> when {
+            gemini25FlashModel.matches(model) ->
+                listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+            gemini25ProModel.matches(model) ->
+                listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+            gemini3Model.matches(model) ->
+                listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
+            else -> emptyList()
+        }
+        else -> emptyList()
+    }
 }
 
 internal fun recommendedReasoning(base: String, model: String): ReasoningEffort {
@@ -50,6 +68,7 @@ internal fun recommendedReasoning(base: String, model: String): ReasoningEffort 
     return when {
         ReasoningEffort.OFF in options -> ReasoningEffort.OFF
         ReasoningEffort.MINIMAL in options -> ReasoningEffort.MINIMAL
+        ReasoningEffort.LOW in options -> ReasoningEffort.LOW
         else -> ReasoningEffort.DEFAULT
     }
 }

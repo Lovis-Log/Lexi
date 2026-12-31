@@ -62,15 +62,15 @@ internal fun AboutLexi() {
     Note(
         tr("词库与复习", "Library & review"),
         tr(
-            "词库支持按中英文筛选与展开搜索，顶部双箭头图标可一键折叠或展开全部分组；点「管理」或长按任意词卡即可原地多选，支持批量暂停、恢复或删除。复习使用 FSRS-6 算法安排下次复习。",
-            "Filter by language or search your library, tap the top chevron icon to fold or expand all dates, and tap Manage or long-press any card to multi-select, pause, resume, or delete. Review scheduling uses FSRS-6.",
+            "词库支持按中英文筛选、展开搜索与顶部双箭头一键折叠；点「管理」或长按词卡可原地多选管理，词卡详情顶栏可直接添加批注。开启复习后使用 FSRS-6 安排复习，关闭时保持纯粹词典界面。",
+            "Filter by language, search, or fold date groups from the library header; tap Manage or long-press cards for in-place selection, and add notes right from the detail sheet header. Optional FSRS-6 review can be toggled anytime in Settings.",
         ),
     )
     Note(
         tr("数据与隐私", "Data & privacy"),
         tr(
-            "词库、历史与复习进度全部保存在本机，API Key 由 Android Keystore 加密保护，请求直连你配置的 AI 接口。可在设置中导出 JSON 备份或 A4 PDF。",
-            "Library, history, and review progress stay on your device. Your API key is protected by Android Keystore and requests go directly to your configured endpoint. Export JSON backups or printable A4 PDFs anytime.",
+            "词库、历史与复习进度全部保存在本机，API Key 由 Android Keystore 加密保护，请求直连你配置的 DeepSeek、OpenAI、Google Gemini 或兼容接口。可在设置中导出 JSON 备份，或实时预览并导出 A4 PDF。",
+            "Library, history, and review progress stay on your device. Your API key is protected by Android Keystore and requests go directly to your configured DeepSeek, OpenAI, Google Gemini, or compatible endpoint. Export JSON backups or preview and export A4 PDFs anytime.",
         ),
     )
 }

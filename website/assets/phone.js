@@ -3,7 +3,7 @@
 // The interactive sample only reads these entries. Edits last until the page closes.
 const lexiPhone = (() => {
   const entries = [
-    ["tacit", "心照不宣", "/ˈtæs.ɪt/", "They reached a tacit agreement.", "他们达成了心照不宣的默契。", "adj.", "understood without being said"],
+    ["tacit", "心照不宣", "/ˈtæs.ɪt/", "They had a tacit agreement to leave it at that.", "两人心照不宣，谁也没再提这件事。", "adj.", "understood without being said"],
     ["serendipity", "意外之喜", "/ˌser.ənˈdɪp.ə.ti/", "We met by pure serendipity.", "我们的相遇纯属机缘巧合。", "n.", "a happy accident"],
     ["serene", "宁静的", "/səˈriːn/", "The lake was serene at dawn.", "清晨的湖面很宁静。", "adj.", "calm and peaceful"],
     ["in passing", "顺口提起", "/ɪn ˈpæs.ɪŋ/", "She mentioned it in passing.", "她顺口提了一句。", "phr.", "briefly, as an aside"],
@@ -11,20 +11,24 @@ const lexiPhone = (() => {
     ["glimpse", "一瞥", "/ɡlɪmps/", "I caught a glimpse of the sea.", "我瞥见了大海。", "n.", "a brief look"],
     ["subtle", "微妙的", "/ˈsʌt.əl/", "I heard a subtle change in her voice.", "我听出她的声音有了微妙的变化。", "adj.", "hard to notice"],
     ["resonate", "引起共鸣", "/ˈrez.ə.neɪt/", "Her words resonated with me.", "她的话让我深有共鸣。", "v.", "to touch someone deeply"],
-    ["unspoken understanding", "默契", "/ʌnˈspəʊ.kən ˌʌn.dəˈstæn.dɪŋ/", "There was an unspoken understanding between them.", "他们之间有种心照不宣的默契。", "phr.", "an agreement without words"]
+    ["unspoken understanding", "默契", "/ʌnˈspəʊ.kən ˌʌn.dəˈstæn.dɪŋ/", "There was an unspoken understanding between them.", "他们之间自有一份默契。", "phr.", "an agreement without words"],
+    ["toggle", "切换", "/ˈtɑː.ɡəl/", "Tap to toggle dark mode.", "轻触即可切换深色模式。", "verb", "to switch between two states"],
+    ["We met by chance.", "我们偶然相遇。", "", "", "", "", ""]
   ];
   const phone = document.querySelector("#phone");
   const app = phone.querySelector("#app");
   const dock = phone.querySelector(".dock");
   const tabs = ["history", "review", "search", "library", "settings"];
-  const saved = new Map([[4,2],[5,2],[7,1],[6,1],[3,1],[2,0],[1,0],[0,0]]);
-  const history = new Map([[6,1],[5,1],[3,0],[1,0],[0,0]]);
+  const saved = new Map([[4,2],[5,2],[7,1],[3,1],[10,1],[0,0],[9,0]]);
+  const history = new Map([[6,1],[5,1],[3,0],[1,0],[0,0],[9,0]]);
   const chinese = new Set([0,4,7]);
   const notes = new Map();
   const selected = new Set();
   const folded = new Set();
-  let t, lang, view = "result", current = 0, previous = "search";
-  let term = "心照不宣", context = "", showContext = false, editing = false, draft = "";
+  const toggleId = 9, sentenceId = 10;
+  let reviewEnabled = false;
+  let t, lang, view = "result", current = toggleId, previous = "search";
+  let term = "toggle", context = "", showContext = false, editing = false, draft = "";
   let managing = false, finding = false, filter = "all", query = "";
   let queue = [], flipped = false;
 
@@ -32,15 +36,16 @@ const lexiPhone = (() => {
   const button = (action, label = action, content = t[label]) =>
     `<button data-action="${action}" aria-label="${t[label]}">${content}</button>`;
   const pair = id => chinese.has(id) ? [entries[id][1], entries[id][0]] : entries[id].slice(0,2);
-  const matches = (id, input) => entries[id].slice(0,2).some(s => s.includes(input.trim().toLowerCase()));
+  const matches = (id, input) => entries[id].slice(0,2).some(s => s.toLowerCase().includes(input.trim().toLowerCase()));
   const row = id => {
     const [word, meaning] = pair(id);
-    return `<button data-id="${id}"><b>${word}</b><span>${meaning}</span></button>`;
+    const kind = id === sentenceId ? "sentence" : entries[id][5] === "phr." || (id === 0 && chinese.has(id)) ? "phrase" : "word";
+    return `<button data-id="${id}" data-kind="${kind}"><b>${word}</b><span>${meaning}</span></button>`;
   };
 
   function openWord(id) {
     if (view !== "result") previous = view === "photo" ? "search" : view;
-    if (view === "search" || view === "result") {
+    if (id !== sentenceId && (view === "search" || view === "result")) {
       if (term.trim()) {
         if (/[\u3400-\u9fff]/u.test(term)) chinese.add(id);
         else chinese.delete(id);
@@ -56,7 +61,8 @@ const lexiPhone = (() => {
 
   function lookup() {
     const result = view === "result";
-    app.innerHTML = `${result ? button("back","back",icon("back")+t.back) : '<div class="wordmark">Lexi</div>'}
+    if (result && !phone.querySelector('[data-action="back"]')) app.insertAdjacentHTML("beforebegin",button("back","back",icon("back")+t.back));
+    app.innerHTML = `${result ? "" : '<div class="wordmark">Lexi</div>'}
       <div class="field">
         ${button("submit","search",icon("search"))}
         <input aria-label="${t.search}" maxlength="64" autocomplete="off" spellcheck="false" enterkeyhint="search">
@@ -96,33 +102,82 @@ const lexiPhone = (() => {
       if (e.key === "Escape") go("search");
     };
     if (result) showResult(content);
-    else if (history.size) content.innerHTML = `<details class="recent glass">
-      <summary>${t.recent}${icon("down")}</summary>${[...history.keys()].reverse().map(row).join("")}</details>`;
+    else if (history.size) content.innerHTML = `<div class="recent glass">
+      <button class="disclosure" aria-expanded="false" aria-controls="recents">${t.recent}${icon("more")}</button>
+      <div class="panel" id="recents" inert><div>${[...history.keys()].reverse().map(row).join("")}</div></div></div>`;
+  }
+
+  const tag = (value, tone = "") => `<span class="tag ${tone}">${value}</span>`;
+  const inset = (label, body, tone = "") =>
+    `<div class="inset ${tone}"><h3>${label}</h3>${body}</div>`;
+  const ipaPair = (us, uk = us) => `<div class="phonetics">
+    <span>${t.us} <i>${us}</i></span><span>${t.uk} <i>${uk}</i></span></div>`;
+  const example = (en, zh) => `<p class="example">${en}<span>${zh}</span></p>`;
+
+  function analysis() {
+    return [
+      ["collocations", "toggle a setting · 切换设置<br>toggle between tabs · 在标签页间切换"],
+      ["synonyms", t.compare], ["roots", t.origin], ["pitfalls", t.warning]
+    ].map(([key, body]) => `<div class="analysis glass">
+      <button class="disclosure" aria-expanded="false" aria-controls="explain-${key}">${t[key]}${icon("more")}</button>
+      <div class="panel" id="explain-${key}" inert><div><p>${body}</p></div></div>
+    </div>`).join("");
   }
 
   function showResult(content) {
-    const [word,zh,ipa,example,translation,pos,gloss] = entries[current];
+    const [word,zh,ipa,enText,zhText,pos,gloss] = entries[current];
+    const isChinese = chinese.has(current);
+    const isToggle = current === toggleId && !isChinese;
     const starred = saved.has(current);
-    const label = starred ? "unstar" : "star";
+    let badges = "", syllables = "", body;
+    if (isChinese) {
+      badges = current === 0 ? tag(t.idiom,"pos") : "";
+      body = inset(t.recommended, `<b>${word}</b>${ipaPair(ipa)}${tag(pos)}
+        <p>${current === 0 ? t.silent : gloss}</p>${example(enText,zhText)}`,"candidate");
+      if (current === 0) body += `<div class="inset candidate"><b>${entries[8][0]}</b>
+        <p>${t.mutual}</p>${example(entries[8][3],entries[8][4])}</div>`;
+    } else if (current === sentenceId) {
+      body = inset(t.translation,zh,"summary") + inset(t.structure,t.breakdown);
+    } else {
+      badges = tag(pos,"pos");
+      if (isToggle) badges += tag("noun","pos") + tag(t.common,"frequency") + tag("B2");
+      if (isToggle || current === 0) syllables = `<small>${isToggle ? "tog·gle" : "tac·it"}</small>`;
+      body = ipaPair(ipa, isToggle ? "/ˈtɒɡ.əl/" : ipa);
+      body += inset(t.meanings, isToggle ?
+        `<p>${tag("v.")} 在两种状态间切换</p><p>${tag("n.")} 拨动开关，切换按钮</p>` :
+        `<p>${tag(pos)} ${zh}</p>`, "summary");
+      if (isToggle) {
+        body += inset(t.grammar,"toggle (between A and B)<br>toggle A on/off");
+        body += inset(t.image,t.switch,"imagery");
+      }
+      body += `<div class="senses"><h3>${t.senses}</h3><ol>
+        <li>${tag(pos)}<b>${gloss}</b>${zh}${example(enText,zhText)}</li>
+        ${isToggle ? `<li>${tag("noun")}<b>a control with two possible settings</b>切换按钮
+          ${example("The toggle is next to the volume slider.","切换按钮就在音量滑块旁边。")}</li>` : ""}
+      </ol></div>`;
+    }
     content.innerHTML = `<article class="sheet glass">
-        <div class="entry"><b>${word}</b>${button("bookmark",label,icon("star"))}</div>
-        <small>${ipa}</small>
-        <div class="definition"><small>${pos}</small> ${zh}</div>
-        <div class="gloss">${gloss}</div>
-        <div class="sentence"><small>${t.sentence}</small>${example.replace(word,"<strong>"+word+"</strong>")}
-          <div>${translation}</div>
-        </div>
-      </article>
-      <div class="notes glass">${editing ?
-        `<textarea maxlength="180" aria-label="${t.note}"></textarea>${button("save")}` :
-        button("edit","note",icon("note")+"<span></span>")}</div>`;
+      ${badges ? `<div class="tags">${badges}</div>` : ""}
+      <div class="entry"><div><b>${pair(current)[0]}</b>${syllables}</div>
+        ${button("bookmark",starred ? "unstar" : "star",icon("star"))}</div>
+      ${body}
+    </article>${isToggle ? analysis() : ""}<div class="notes glass"></div>`;
     content.querySelector('[data-action="bookmark"]').setAttribute("aria-pressed",starred);
+    renderNote();
+  }
+
+  function renderNote() {
+    const container = app.querySelector(".notes");
+    container.innerHTML = editing ?
+      `<textarea maxlength="180" aria-label="${t.note}"></textarea>${button("save")}` :
+      button("edit","note",icon("note")+"<span></span>");
     if (editing) {
-      const editor = content.querySelector("textarea");
+      const editor = container.querySelector("textarea");
       editor.value = draft;
       editor.oninput = () => { draft = editor.value; };
-      editor.focus();
-    } else content.querySelector(".notes span").textContent = notes.get(current) || t.note;
+      editor.focus({preventScroll:true});
+      app.scrollTop = app.scrollHeight;
+    } else container.querySelector("span").textContent = notes.get(current) || t.note;
   }
 
   function dateTitle(day) {
@@ -144,7 +199,7 @@ const lexiPhone = (() => {
     ${library ? '<div class="segmented">'+filters+'</div>' : ""}
     <div class="finder"><div><input type="search" aria-label="${t["find"+view]}" autocomplete="off"></div></div>
     <div class="list"></div>
-    <div class="batch glass" hidden>${button("select")}${button("remove")}</div>`;
+    <div class="batch glass" hidden>${button("select")}<span aria-live="polite"></span>${button("remove","remove",icon("trash"))}</div>`;
     const input = app.querySelector("input");
     input.value = query;
     input.oninput = () => { query = input.value; updateList(); };
@@ -162,8 +217,12 @@ const lexiPhone = (() => {
       if (!byDay.has(day)) byDay.set(day,[]);
       byDay.get(day).push(id);
     }
-    app.querySelector(".list").innerHTML = [...byDay].map(([day,ids]) =>
-      `<button class="date" data-day="${day}">${dateTitle(day)}${icon("down")}</button>
+    const list = app.querySelector(".list");
+    if (view === "history") {
+      const rows = [...byDay.values()].flat();
+      list.innerHTML = rows.length ? '<div class="group"><div class="glass">'+rows.map(row).join("")+'</div></div>' : t.none;
+    } else list.innerHTML = [...byDay].map(([day,ids]) =>
+      `<button class="date" data-day="${day}">${dateTitle(day)} · ${ids.length} ${ids.length === 1 ? t.oneEntry : t.entries}${icon("down")}</button>
        <div class="group"><div class="glass">${ids.map(row).join("")}</div></div>`).join("") || t.none;
     updateFolds();
     updateSelection();
@@ -204,8 +263,8 @@ const lexiPhone = (() => {
     choose.setAttribute("aria-label",choose.textContent);
     const remove = app.querySelector('[data-action="remove"]');
     remove.disabled = !selected.size;
-    remove.textContent = t.remove+" ("+selected.size+")";
-    remove.setAttribute("aria-label",remove.textContent);
+    app.querySelector(".batch span").textContent = lang === "zh" ? `${t.chosen} ${selected.size}` : `${selected.size} ${t.chosen}`;
+    remove.setAttribute("aria-label",t.remove+" ("+selected.size+")");
   }
 
   function review() {
@@ -235,19 +294,21 @@ const lexiPhone = (() => {
       <div class="sheet glass">${t.appearance}
         <div class="segmented"><button data-action="light" aria-pressed="${!dark}">${t.light}</button>
           <button data-action="dark" aria-pressed="${dark}">${t.dark}</button></div>
-        <small>Lexi v0.3.0</small>
+        <button class="switch" data-action="reviewSwitch" role="switch" aria-checked="${reviewEnabled}">${t.reviewSwitch}</button>
+        <small>Lexi v0.3.1</small>
       </div>`;
   }
 
   function theme(value) {
     phone.classList.toggle("dark",value === "dark");
     document.querySelectorAll("[data-theme]").forEach(node => node.setAttribute("aria-pressed",node.dataset.theme === value));
-    if (view === "settings") settings();
+    if (view === "settings") app.querySelectorAll(".segmented button").forEach(node =>
+      node.setAttribute("aria-pressed",node.dataset.action === value));
   }
 
   function photo() {
     app.innerHTML = `<div class="app-title">${t.photo}${button("search","close",icon("close"))}</div>
-      <button data-id="1" class="photo-text glass">We met by pure <mark>serendipity</mark>.</button>`;
+      <button data-id="1" class="photo-text glass">We met by pure <mark>serendipity</mark>.</button><p>${t.sample}</p>`;
   }
 
   const screens = {search:lookup, result:lookup, library:collection, history:collection, settings, review, photo};
@@ -271,18 +332,37 @@ const lexiPhone = (() => {
     render();
   }
 
-  function render() {
+  function renderDock() {
+    const visible = reviewEnabled ? tabs : ["library","search","settings"];
+    dock.classList.toggle("short",!reviewEnabled);
+    dock.innerHTML = visible.map(name => button(name,name,name === "search" ?
+      `<span class="orb">${icon(name)}</span>` : icon(name)+t[name])).join("");
+    selectTab();
+  }
+
+  function selectTab() {
     const tab = tabs.includes(view) ? view : "search";
     dock.dataset.tab = tab;
     dock.querySelectorAll("button").forEach(node => node.setAttribute("aria-pressed",node.dataset.action === tab));
+  }
+
+  function render() {
+    cancelHold();
+    phone.querySelector('[data-action="back"]')?.remove();
+    selectTab();
     document.querySelectorAll("[data-scene]").forEach(node =>
-      node.setAttribute("aria-pressed",node.dataset.scene === view && (view !== "result" || !current)));
+      node.setAttribute("aria-pressed",node.dataset.scene === view && node.dataset.word === pair(current)[0]));
     app.className = view;
     screens[view]();
     app.scrollTop = 0;
   }
 
   const actions = {
+    reviewSwitch() {
+      reviewEnabled = !reviewEnabled;
+      app.querySelector(".switch").setAttribute("aria-checked",reviewEnabled);
+      renderDock();
+    },
     back: () => go(previous),
     clear() {
       const field = app.querySelector("input");
@@ -319,13 +399,17 @@ const lexiPhone = (() => {
     edit() {
       draft = notes.get(current) || "";
       editing = true;
-      showResult(app.querySelector(".content"));
+      renderNote();
     },
     save() {
       notes.set(current,draft.trim());
       if (draft.trim() && !saved.has(current)) saved.set(current,0);
       editing = false;
-      showResult(app.querySelector(".content"));
+      renderNote();
+      const star = app.querySelector('[data-action="bookmark"]');
+      star.setAttribute("aria-pressed",saved.has(current));
+      star.setAttribute("aria-label",saved.has(current) ? t.unstar : t.star);
+      app.querySelector('[data-action="edit"]').focus({preventScroll:true});
     },
     find() {
       finding = !finding;
@@ -422,25 +506,21 @@ const lexiPhone = (() => {
 
   document.querySelectorAll("[data-theme]").forEach(node => node.onclick = () => theme(node.dataset.theme));
   document.querySelectorAll("[data-scene]").forEach(node => node.onclick = () => {
-    if (node.dataset.scene === "result") {
-      previous = "search";
-      term = lang === "zh" ? "心照不宣" : "tacit";
-      if (lang === "zh") chinese.add(0);
-      else chinese.delete(0);
-      showContext = false;
-      openWord(0);
-    } else go(node.dataset.scene);
+    term = node.dataset.word;
+    const id = term === "toggle" ? toggleId : 0;
+    if (id === toggleId) chinese.delete(id);
+    else chinese.add(id);
+    context = "";
+    showContext = false;
+    openWord(id);
+    previous = "search";
   });
 
   return {
     setLanguage(language) {
       lang = language;
       t = lexiCopy[lang];
-      if (view === "result" && !current && !app.classList.contains("typing")) {
-        term = lang === "zh" ? "心照不宣" : "tacit";
-      }
-      dock.innerHTML = tabs.map(name => button(name,name,name === "search" ?
-        `<span class="orb">${icon(name)}</span>` : icon(name)+t[name])).join("");
+      renderDock();
       render();
     }
   };

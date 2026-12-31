@@ -57,6 +57,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -119,53 +121,86 @@ internal fun ReviewPage(
     val card = head?.second
 
     val dockBottom = LocalDockBottomInset.current
-    Column(
-        modifier.verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    val listLayer = rememberGraphicsLayer()
+    val listOrigin = remember { mutableStateOf(Offset.Zero) }
+    val bottomSolid = (dockBottom - 44.dp).coerceAtLeast(0.dp)
+    Box(
+        modifier.fillMaxHeight()
+            .onGloballyPositioned { listOrigin.value = it.positionInRoot() },
     ) {
-        PageTitle(tr("复习", "Review"))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
-            FilledTonalButton(
-                onClick = { showDue = true },
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
-            ) { Text(tr("查看全部", "View all")) }
-        }
-        Text(tr("今日已复习 $reviewed 张", "Reviewed today: $reviewed"),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (card == null) {
-            val next = eligible.minOfOrNull {
-                if (remaining == 0 && it.result.reviewWordKey !in reviewedWords) maxOf(it.schedule.dueAt, day.end)
-                else it.schedule.dueAt
+        Column(
+            Modifier.fillMaxSize()
+                .drawWithContent {
+                    listLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(listLayer)
+                }
+                .edgeListFadeMask(
+                    topSolidHeight = 0.dp,
+                    topFadeHeight = 20.dp,
+                    bottomSolidHeight = bottomSolid,
+                    bottomFadeHeight = 36.dp,
+                    bottomMinAlpha = 0.08f,
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            PageTitle(tr("复习", "Review"))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
+                FilledTonalButton(
+                    onClick = { showDue = true },
+                    shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
+                ) { Text(tr("查看全部", "View all")) }
             }
-            FrostedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val reachedLimit = remaining == 0 && eligible.any { it.result.reviewWordKey !in reviewedWords && it.schedule.dueAt <= now }
-                    Text(
-                        if (reachedLimit) tr("已达到今日复习上限", "Daily review limit reached")
-                        else tr("当前没有待复习卡片", "No cards due"),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    if (next != null) {
-                        Text(tr("下次复习  ", "Next review  ") + formatDate(next),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Text(tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here."),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("今日已复习 $reviewed 张", "Reviewed today: $reviewed"),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (card == null) {
+                val next = eligible.minOfOrNull {
+                    if (remaining == 0 && it.result.reviewWordKey !in reviewedWords) maxOf(it.schedule.dueAt, day.end)
+                    else it.schedule.dueAt
+                }
+                FrostedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val reachedLimit = remaining == 0 && eligible.any { it.result.reviewWordKey !in reviewedWords && it.schedule.dueAt <= now }
+                        Text(
+                            if (reachedLimit) tr("已达到今日复习上限", "Daily review limit reached")
+                            else tr("当前没有待复习卡片", "No cards due"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (next != null) {
+                            Text(tr("下次复习  ", "Next review  ") + formatDate(next),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text(tr("加入词库的词句会出现在这里。", "Saved vocabulary will appear here."),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else {
+                key(card.id, head.first.expectedReviews) {
+                    ReviewCard(card, now, due.size, working || (card.schedule.reviews < head.first.expectedReviews),
+                        card.usesExpression, head.first.requeueCount > 0, onRate, onLookup) {
+                        detailId = card.id
                     }
                 }
             }
-        } else {
-            key(card.id, head.first.expectedReviews) {
-                ReviewCard(card, now, due.size, working || (card.schedule.reviews < head.first.expectedReviews),
-                    card.usesExpression, head.first.requeueCount > 0, onRate, onLookup) {
-                    detailId = card.id
-                }
-            }
         }
+        TopEdgeFadeOverlay(
+            listLayer = listLayer,
+            solidHeight = 0.dp,
+            fadeHeight = 20.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        BottomEdgeFadeOverlay(
+            listLayer = listLayer,
+            listOrigin = { listOrigin.value },
+            solidHeight = bottomSolid,
+            fadeHeight = 36.dp,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 
     cards.firstOrNull { pageActive && it.id == detailId }?.let { detail ->
@@ -415,17 +450,26 @@ internal fun LibraryPage(
         spring(dampingRatio = 0.88f, stiffness = 420f),
         label = "Library header height",
     )
+    val reviewEnabled = LocalAppearance.current.reviewEnabled
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val dockBottom = LocalDockBottomInset.current
+    val bottomSolidTarget = when {
+        managing -> (manageBarHeightDp - 24.dp).coerceAtLeast(0.dp)
+        imeVisible -> 0.dp
+        else -> (dockBottom - 44.dp).coerceAtLeast(0.dp)
+    }
+    val bottomFadeHeight = if (imeVisible && !managing) 28.dp else 36.dp
+    val bottomMinAlpha = if (imeVisible && !managing) 0.14f else 0.08f
     val bottomChromeHeight by animateDpAsState(
-        if (managing) manageBarHeightDp else (dockBottom - 16.dp).coerceAtLeast(0.dp),
+        bottomSolidTarget,
         spring(dampingRatio = 0.88f, stiffness = 420f),
         label = "Library bottom chrome height",
     )
 
-    val visible = remember(cards, filter, search, managing, pausedOnly) {
+    val visible = remember(cards, filter, search, managing, pausedOnly, reviewEnabled) {
         val query = search.trim()
         cards.filter { card ->
-            (!managing || !pausedOnly || card.archived) &&
+            (!reviewEnabled || !managing || !pausedOnly || card.archived) &&
                 (filter.language == null || card.result.langGroup == filter.language) &&
                 (query.isEmpty() ||
                     card.result.input.text.contains(query, ignoreCase = true) ||
@@ -455,13 +499,18 @@ internal fun LibraryPage(
                 }
                 .edgeListFadeMask(
                     topSolidHeight = smoothHeaderHeight,
-                    topFadeHeight = 30.dp,
+                    topFadeHeight = 28.dp,
                     bottomSolidHeight = bottomChromeHeight,
-                    bottomFadeHeight = 32.dp,
+                    bottomFadeHeight = bottomFadeHeight,
+                    bottomMinAlpha = bottomMinAlpha,
                 ),
             contentPadding = PaddingValues(
                 top = smoothHeaderHeight + 6.dp,
-                bottom = (if (managing) manageBarHeightDp else dockBottom) + 20.dp,
+                bottom = when {
+                    managing -> manageBarHeightDp + 18.dp
+                    imeVisible -> 18.dp
+                    else -> dockBottom + 20.dp
+                },
             ),
             state = libraryScroll,
         ) {
@@ -648,8 +697,9 @@ internal fun LibraryPage(
                     )
                 }
 
+                val showPausedFilter = reviewEnabled && pausedCount > 0
                 AnimatedVisibility(
-                    visible = managing && (pausedCount > 0 || olderSelection.isNotEmpty()),
+                    visible = managing && (showPausedFilter || olderSelection.isNotEmpty()),
                     enter = expandVertically(spring(dampingRatio = 0.85f, stiffness = 420f)) + fadeIn(tween(180)),
                     exit = shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)) + fadeOut(tween(140)),
                 ) {
@@ -657,7 +707,7 @@ internal fun LibraryPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (pausedCount > 0) {
+                        if (showPausedFilter) {
                             ChoicePill(tr("已暂停 ($pausedCount)", "Paused ($pausedCount)"), pausedOnly) {
                                 pausedOnly = !pausedOnly
                             }
@@ -675,12 +725,12 @@ internal fun LibraryPage(
                 }
             }
 
-        // Symmetric bottom progressive optical blur veil so cards dissolve smoothly beneath the bottom bar/dock.
+        // Symmetric bottom progressive optical blur veil so cards dissolve smoothly beneath the bottom bar/dock or keyboard.
         BottomEdgeFadeOverlay(
             listLayer = listLayer,
             listOrigin = { listOrigin.value },
             solidHeight = bottomChromeHeight,
-            fadeHeight = 32.dp,
+            fadeHeight = bottomFadeHeight,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
@@ -699,6 +749,7 @@ internal fun LibraryPage(
                     .navigationBarsPadding()
                     .padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (refreshProgress != null) {
                     val (current, total) = refreshProgress
@@ -707,38 +758,84 @@ internal fun LibraryPage(
                         LinearProgressIndicator(progress = { (current - 1f) / total }, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                LiquidGlassBackdrop(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    cornerRadius = 24.dp,
-                    variant = GlassVariant.CHROME,
-                    useSceneBackdrop = false,
-                    customBackdrop = listLayer,
-                    customBackdropOrigin = { listOrigin.value },
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilledTonalButton(
-                            onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
-                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                        ) { Text(tr("暂停", "Pause")) }
-                        FilledTonalButton(
-                            onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
-                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
-                            shape = CircleShape,
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                        ) { Text(tr("恢复", "Resume")) }
-                        FilledTonalButton(
-                            onClick = { confirmDelete = true },
-                            modifier = Modifier.weight(1f), enabled = !working && selectedCards.isNotEmpty(),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                        ) { Text(tr("删除", "Delete")) }
+                val deleteEnabled = !working && selectedCards.isNotEmpty()
+                val deleteLabel = tr("删除所选", "Delete selected")
+                if (reviewEnabled) {
+                    LiquidGlassBackdrop(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        cornerRadius = 24.dp,
+                        variant = GlassVariant.CHROME,
+                        useSceneBackdrop = false,
+                        customBackdrop = listLayer,
+                        customBackdropOrigin = { listOrigin.value },
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            FilledTonalButton(
+                                onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
+                                modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text(tr("暂停", "Pause")) }
+                            FilledTonalButton(
+                                onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
+                                modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                            ) { Text(tr("恢复", "Resume")) }
+                            FilledTonalButton(
+                                onClick = { confirmDelete = true },
+                                modifier = Modifier.width(56.dp).height(42.dp)
+                                    .semantics { contentDescription = deleteLabel },
+                                enabled = deleteEnabled,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                                contentPadding = PaddingValues(0.dp),
+                            ) {
+                                TrashMark(
+                                    color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    LiquidGlassBackdrop(
+                        shape = CircleShape,
+                        cornerRadius = 40.dp,
+                        variant = GlassVariant.CHROME,
+                        useSceneBackdrop = false,
+                        customBackdrop = listLayer,
+                        customBackdropOrigin = { listOrigin.value },
+                    ) {
+                        Box(Modifier.padding(6.dp)) {
+                            FilledTonalButton(
+                                onClick = { confirmDelete = true },
+                                modifier = Modifier.width(64.dp).height(44.dp)
+                                    .semantics { contentDescription = deleteLabel },
+                                enabled = deleteEnabled,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                                contentPadding = PaddingValues(0.dp),
+                            ) {
+                                TrashMark(
+                                    color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
+                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -755,11 +852,9 @@ internal fun LibraryPage(
 
     if (active && managing && confirmDelete) {
         LexiGlassDialog(
-            title = tr("删除选中的卡片？", "Delete selected cards?"),
-            subtitle = tr(
-                "确定删除选中的 ${selectedCards.size} 张复习卡？这些卡片的学习进度将一并删除。",
-                "Delete ${selectedCards.size} selected cards and their review progress?",
-            ),
+            title = if (reviewEnabled) tr("删除选中的 ${selectedCards.size} 张词卡？", "Delete ${selectedCards.size} selected cards?")
+            else tr("删除选中的 ${selectedCards.size} 条词句？", "Delete ${selectedCards.size} selected entries?"),
+            subtitle = if (reviewEnabled) tr("学习进度将一并移除。", "Review progress will also be removed.") else null,
             onDismiss = { confirmDelete = false },
             actions = { close ->
                 GlassSecondaryPillButton(tr("取消", "Cancel"), onClick = close)
@@ -821,10 +916,12 @@ private fun LibraryRow(
         ContentKind.PHRASE -> Color(0xFF8B5CF6)
         ContentKind.SENTENCE -> Color(0xFF10B981)
     }
+    val reviewEnabled = LocalAppearance.current.reviewEnabled
+    val showPausedState = reviewEnabled && card.archived
     val rowBg by animateColorAsState(
         when {
             managing && checked -> colors.primaryContainer.copy(alpha = 0.56f)
-            card.archived -> colors.surfaceVariant.copy(alpha = 0.43f)
+            showPausedState -> colors.surfaceVariant.copy(alpha = 0.43f)
             else -> Color.Transparent
         },
         tween(200),
@@ -858,7 +955,7 @@ private fun LibraryRow(
                 Spacer(Modifier.width(10.dp))
             }
         }
-        Box(Modifier.size(8.dp).background(if (card.archived) colors.outline else dot, CircleShape))
+        Box(Modifier.size(8.dp).background(if (showPausedState) colors.outline else dot, CircleShape))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (chinese) card.result.chineseHeadword else answer.answerEn,
@@ -867,7 +964,7 @@ private fun LibraryRow(
             Text(meaning, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (card.archived) {
+        if (showPausedState) {
             Spacer(Modifier.width(8.dp))
             Tag(tr("已暂停", "Paused"))
         }
@@ -937,20 +1034,74 @@ private fun LibraryDetail(
 ) {
     val answer = card.result.explanation
     val schedule = card.schedule
-    val english = LocalAppearance.current.english
+    val appearance = LocalAppearance.current
+    val english = appearance.english
+    val reviewEnabled = appearance.reviewEnabled
     val stability = String.format(if (english) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE, "%.2f", schedule.stability)
     val difficulty = String.format(Locale.ROOT, "%.1f", schedule.difficulty)
     var editNote by rememberSaveable { mutableStateOf(false) }
     LexiSheet(
-        when {
+        title = when {
             fullExplanation -> tr("词句详情", "Vocabulary details")
             card.result.langGroup == LibraryLanguage.ZH -> card.result.chineseHeadword
             else -> answer.answerEn
         },
-        expandable = true, initiallyExpanded = fullExplanation, onDismiss = onDismiss,
+        expandable = true,
+        initiallyExpanded = true,
+        headerActions = if (onSaveNote != null) {
+            {
+                val interaction = remember { MutableInteractionSource() }
+                val hasNote = !card.note.isNullOrBlank()
+                val noteLabel = if (hasNote) tr("编辑批注", "Edit note") else tr("添加批注", "Add note")
+                val colors = MaterialTheme.colorScheme
+                val glass = LocalLexiGlass.current
+                Row(
+                    Modifier.height(32.dp)
+                        .liquidPress(interaction, pressedScale = 0.94f)
+                        .clip(CircleShape)
+                        .background(if (hasNote) colors.primaryContainer.copy(alpha = 0.72f) else glass.insetFill)
+                        .border(0.8.dp, glass.insetBorder, CircleShape)
+                        .clickable(
+                            enabled = !working,
+                            interactionSource = interaction,
+                            indication = null,
+                            role = Role.Button,
+                            onClickLabel = noteLabel,
+                            onClick = { editNote = true },
+                        )
+                        .padding(horizontal = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    NoteMark(
+                        color = if (hasNote) colors.onPrimaryContainer else colors.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        noteLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasNote) colors.onPrimaryContainer else colors.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else null,
+        onDismiss = onDismiss,
     ) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.weight(1f)
+                .fillMaxWidth()
+                .edgeListFadeMask(
+                    topSolidHeight = 0.dp,
+                    topFadeHeight = 14.dp,
+                    bottomSolidHeight = 0.dp,
+                    bottomFadeHeight = 16.dp,
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             if (fullExplanation || answer.hasAnalysis || card.result.langGroup == LibraryLanguage.ZH) {
                 LookupExplanation(card.result, onLookup)
                 LookupReading {
@@ -970,37 +1121,32 @@ private fun LibraryDetail(
             }
             if (onSaveNote != null) {
                 card.note?.let { Note(tr("个人批注", "Personal note"), it) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onRefresh != null && answer.analysisVersion < LookupSchemaVersion) {
                     GlassSecondaryPillButton(
-                        label = if (card.note == null) tr("添加批注", "Add note") else tr("编辑批注", "Edit note"),
+                        label = tr("更新解析", "Update analysis"),
                         enabled = !working,
-                        onClick = { editNote = true },
+                        onClick = onRefresh,
                     )
-                    if (onRefresh != null && answer.analysisVersion < LookupSchemaVersion) {
-                        GlassSecondaryPillButton(
-                            label = tr("更新解析", "Update analysis"),
-                            enabled = !working,
-                            onClick = onRefresh,
-                        )
-                    }
                 }
             }
-            HorizontalDivider(color = LocalLexiGlass.current.divider)
-            SectionTitle(tr("FSRS 记忆状态", "FSRS memory state"))
-            val phase = when (schedule.phase) {
-                ReviewPhase.NEW -> tr("新卡", "New")
-                ReviewPhase.LEARNING -> tr("学习中", "Learning")
-                ReviewPhase.REVIEW -> tr("复习中", "Review")
-                ReviewPhase.RELEARNING -> tr("重新学习", "Relearning")
+            if (reviewEnabled) {
+                HorizontalDivider(color = LocalLexiGlass.current.divider)
+                SectionTitle(tr("FSRS 记忆状态", "FSRS memory state"))
+                val phase = when (schedule.phase) {
+                    ReviewPhase.NEW -> tr("新卡", "New")
+                    ReviewPhase.LEARNING -> tr("学习中", "Learning")
+                    ReviewPhase.REVIEW -> tr("复习中", "Review")
+                    ReviewPhase.RELEARNING -> tr("重新学习", "Relearning")
+                }
+                Text(phase + if (card.archived) tr(" · 已暂停", " · Paused") else "")
+                Text(tr("复习 ${schedule.reviews} 次 · 遗忘 ${schedule.lapses} 次",
+                    "${schedule.reviews} reviews · ${schedule.lapses} lapses"))
+                if (schedule.phase != ReviewPhase.NEW) {
+                    Text(tr("稳定度 $stability 天 · 难度 $difficulty", "Stability $stability days · Difficulty $difficulty"))
+                }
+                schedule.lastReviewAt?.let { Text(tr("上次复习  ", "Last review  ") + formatDate(it)) }
+                if (fullExplanation) Text(tr("到期时间  ", "Due  ") + formatDate(schedule.dueAt))
             }
-            Text(phase + if (card.archived) tr(" · 已暂停", " · Paused") else "")
-            Text(tr("复习 ${schedule.reviews} 次 · 遗忘 ${schedule.lapses} 次",
-                "${schedule.reviews} reviews · ${schedule.lapses} lapses"))
-            if (schedule.phase != ReviewPhase.NEW) {
-                Text(tr("稳定度 $stability 天 · 难度 $difficulty", "Stability $stability days · Difficulty $difficulty"))
-            }
-            schedule.lastReviewAt?.let { Text(tr("上次复习  ", "Last review  ") + formatDate(it)) }
-            if (fullExplanation) Text(tr("到期时间  ", "Due  ") + formatDate(schedule.dueAt))
             Spacer(Modifier.height(8.dp))
         }
     }

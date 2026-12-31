@@ -246,13 +246,40 @@ internal class LexiRepository(
     }
 
     suspend fun exportPdf(uri: Uri, ids: List<String>): Int = withContext(Dispatchers.IO) {
+        val cards = loadCardsForPdf(ids)
+        resolver.openOutputStream(uri, "wt")?.use { writeVocabularyPdf(it, cards) }
+            ?: throw IOException("Could not open PDF")
+        cards.size
+    }
+
+    suspend fun generatePdfPreviewFile(cacheDir: java.io.File, ids: List<String>): Pair<java.io.File, Int> =
+        withContext(Dispatchers.IO) {
+            val cards = loadCardsForPdf(ids)
+            val folder = java.io.File(cacheDir, "pdf-preview").apply { mkdirs() }
+            folder.listFiles()?.forEach { it.delete() }
+            val file = java.io.File.createTempFile("lexi-preview-", ".pdf", folder)
+            try {
+                file.outputStream().buffered().use { writeVocabularyPdf(it, cards) }
+                file to cards.size
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
+        }
+
+    suspend fun copyPdfFile(source: java.io.File, uri: Uri) = withContext(Dispatchers.IO) {
+        if (!source.exists()) throw LookupFailure("预览文件已失效，请重新生成。", "Preview file expired. Please regenerate.")
+        resolver.openOutputStream(uri, "wt")?.use { out ->
+            source.inputStream().buffered().use { input -> input.copyTo(out) }
+        } ?: throw IOException("Could not open PDF")
+    }
+
+    private suspend fun loadCardsForPdf(ids: List<String>): List<SavedCard> {
         val cards = database.withTransaction {
             ids.distinct().chunked(900).flatMap { dao.cardsByIds(it) }
         }.sortedWith(compareByDescending<CardRow> { it.savedAt }.thenBy { it.id }).mapNotNull { it.toCardSafe() }
         if (cards.isEmpty()) throw LookupFailure("所选词卡已不存在。", "The selected cards no longer exist.")
-        resolver.openOutputStream(uri, "wt")?.use { writeVocabularyPdf(it, cards) }
-            ?: throw IOException("Could not open PDF")
-        cards.size
+        return cards
     }
 
     suspend fun restore(uri: Uri): BackupImport = withContext(Dispatchers.IO) {

@@ -224,53 +224,67 @@ private fun BoxScope.BlurredBackdrop(
 }
 
 /**
- * Masks the top (and optionally bottom) of a scrolling LazyColumn so sharp cards dissolve smoothly
- * before reaching floating chrome, keeping the underlying AtmosphereLayer clouds 100% seamless with zero dividing line.
+ * Masks the top (and optionally bottom) of a scrolling list/column so sharp cards dissolve smoothly
+ * before reaching floating chrome or viewport edges, keeping the underlying AtmosphereLayer clouds
+ * 100% seamless with zero dividing line.
  */
 internal fun Modifier.edgeListFadeMask(
     topSolidHeight: Dp,
     topFadeHeight: Dp = 30.dp,
     bottomSolidHeight: Dp = 0.dp,
     bottomFadeHeight: Dp = 0.dp,
+    topMinAlpha: Float = 0f,
+    bottomMinAlpha: Float = 0f,
 ): Modifier = composed {
     val density = LocalDensity.current
+    val hasTop = topSolidHeight > 0.dp || topFadeHeight > 0.dp
     val topClearPx = with(density) { (topSolidHeight - 6.dp).coerceAtLeast(0.dp).toPx() }
     val topEndPx = with(density) { (topSolidHeight + topFadeHeight).toPx() }
     val hasBottom = bottomSolidHeight > 0.dp || bottomFadeHeight > 0.dp
     val botClearPx = with(density) { (bottomSolidHeight - 6.dp).coerceAtLeast(0.dp).toPx() }
     val botEndPx = with(density) { (bottomSolidHeight + bottomFadeHeight).toPx() }
+    val clampedTopMin = topMinAlpha.coerceIn(0f, 0.9f)
+    val clampedBotMin = bottomMinAlpha.coerceIn(0f, 0.9f)
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
-            if (size.height > 1f) {
+            if (size.height > 1f && (hasTop || hasBottom)) {
                 val h = size.height
-                val topStart = (topClearPx / h).coerceIn(0f, 0.44f)
-                val topEnd = (topEndPx / h).coerceIn(topStart + 0.01f, 0.48f)
-                val topMid = (topStart + topEnd) * 0.5f
-                val brush = if (!hasBottom) {
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        topStart to Color.Transparent,
-                        topMid to Color.Black.copy(alpha = 0.55f),
-                        topEnd to Color.Black,
-                        1f to Color.Black,
-                    )
+                val stops = ArrayList<Pair<Float, Color>>(8)
+                var topBound = 0f
+                if (hasTop) {
+                    val topStart = (topClearPx / h).coerceIn(0f, 0.44f)
+                    val topEnd = (topEndPx / h).coerceIn(topStart + 0.01f, 0.48f)
+                    val topMid = (topStart + topEnd) * 0.5f
+                    val midAlpha = clampedTopMin + (1f - clampedTopMin) * 0.54f
+                    stops.add(0f to Color.Black.copy(alpha = clampedTopMin))
+                    if (topStart > 0.001f) {
+                        stops.add(topStart to Color.Black.copy(alpha = clampedTopMin))
+                    }
+                    stops.add(topMid to Color.Black.copy(alpha = midAlpha))
+                    stops.add(topEnd to Color.Black)
+                    topBound = topEnd
                 } else {
-                    val botStart = ((h - botEndPx) / h).coerceIn(topEnd + 0.01f, 0.98f)
-                    val botClear = ((h - botClearPx) / h).coerceIn(botStart + 0.01f, 1f)
-                    val botMid = (botStart + botClear) * 0.5f
-                    Brush.verticalGradient(
-                        0f to Color.Transparent,
-                        topStart to Color.Transparent,
-                        topMid to Color.Black.copy(alpha = 0.55f),
-                        topEnd to Color.Black,
-                        botStart to Color.Black,
-                        botMid to Color.Black.copy(alpha = 0.55f),
-                        botClear to Color.Transparent,
-                        1f to Color.Transparent,
-                    )
+                    stops.add(0f to Color.Black)
                 }
-                drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                if (hasBottom) {
+                    val botStart = ((h - botEndPx) / h).coerceIn((topBound + 0.01f).coerceAtMost(0.97f), 0.98f)
+                    val botClear = ((h - botClearPx) / h).coerceIn((botStart + 0.01f).coerceAtMost(0.995f), 1f)
+                    val botMid = (botStart + botClear) * 0.5f
+                    val midAlpha = clampedBotMin + (1f - clampedBotMin) * 0.54f
+                    stops.add(botStart to Color.Black)
+                    stops.add(botMid to Color.Black.copy(alpha = midAlpha))
+                    if (botClear < 0.999f) {
+                        stops.add(botClear to Color.Black.copy(alpha = clampedBotMin))
+                    }
+                    stops.add(1f to Color.Black.copy(alpha = clampedBotMin))
+                } else {
+                    stops.add(1f to Color.Black)
+                }
+                drawRect(
+                    brush = Brush.verticalGradient(*stops.toTypedArray()),
+                    blendMode = BlendMode.DstIn,
+                )
             }
         }
 }
@@ -287,22 +301,33 @@ internal fun TopEdgeFadeOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val density = LocalDensity.current
     val totalHeight = solidHeight + fadeHeight
-    val solidRatio = (solidHeight / totalHeight).coerceIn(0.15f, 0.92f)
-    val blurPx = with(density) { 20.dp.toPx() }
+    if (totalHeight <= 0.dp) return
+    val density = LocalDensity.current
+    val blurPx = with(density) { (if (solidHeight > 0.dp) 20.dp else 14.dp).toPx() }
     val blurEffect = remember(blurPx) {
         AndroidRenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).asComposeRenderEffect()
     }
-    // Feather alpha at BOTH the top edge (0..12%) and bottom edge so no seam can ever appear anywhere.
-    val maskBrush = remember(solidRatio) {
-        Brush.verticalGradient(
-            0f to Color.Transparent,
-            0.12f to Color.Black.copy(alpha = 0.55f),
-            solidRatio * 0.85f to Color.Black.copy(alpha = 0.82f),
-            solidRatio to Color.Black.copy(alpha = 0.58f),
-            1f to Color.Transparent,
-        )
+    // Feather alpha cleanly so no seam can ever appear under the status bar or floating header.
+    val maskBrush = remember(solidHeight, fadeHeight) {
+        if (solidHeight <= 0.dp) {
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.28f),
+                0.22f to Color.Black.copy(alpha = 0.68f),
+                0.60f to Color.Black.copy(alpha = 0.44f),
+                1f to Color.Transparent,
+            )
+        } else {
+            val solidRatio = (solidHeight / totalHeight).coerceIn(0.15f, 0.90f)
+            val peakStop = (solidRatio * 0.85f).coerceIn(0.14f, solidRatio)
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.10f to Color.Black.copy(alpha = 0.55f),
+                peakStop to Color.Black.copy(alpha = 0.82f),
+                solidRatio to Color.Black.copy(alpha = 0.58f),
+                1f to Color.Transparent,
+            )
+        }
     }
     Box(
         modifier.fillMaxWidth().height(totalHeight)
@@ -326,9 +351,10 @@ internal fun TopEdgeFadeOverlay(
 }
 
 /**
- * Exact symmetric mirror of [TopEdgeFadeOverlay] for the bottom floating bar zone:
+ * Exact symmetric mirror of [TopEdgeFadeOverlay] for the bottom floating bar or IME keyboard edge:
  * translates [listLayer] by the overlay's offset relative to [listOrigin] so the blurred cards
- * align pixel-perfectly beneath floating bottom chrome (manage bar or dock) with zero hard cutoff.
+ * align pixel-perfectly beneath floating bottom chrome (manage bar or dock) or softly dissolve
+ * above an open keyboard with zero dead blank gap.
  */
 @Composable
 internal fun BottomEdgeFadeOverlay(
@@ -339,23 +365,33 @@ internal fun BottomEdgeFadeOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    if (solidHeight <= 0.dp && fadeHeight <= 0.dp) return
-    val density = LocalDensity.current
     val totalHeight = solidHeight + fadeHeight
-    val fadeRatio = (fadeHeight / totalHeight).coerceIn(0.08f, 0.85f)
-    val blurPx = with(density) { 20.dp.toPx() }
+    if (totalHeight <= 0.dp) return
+    val density = LocalDensity.current
+    val blurPx = with(density) { (if (solidHeight > 0.dp) 20.dp else 12.dp).toPx() }
     val blurEffect = remember(blurPx) {
         AndroidRenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP).asComposeRenderEffect()
     }
     val position = remember { mutableStateOf(Offset.Zero) }
-    val maskBrush = remember(fadeRatio) {
-        Brush.verticalGradient(
-            0f to Color.Transparent,
-            fadeRatio to Color.Black.copy(alpha = 0.58f),
-            (fadeRatio + (1f - fadeRatio) * 0.25f).coerceIn(fadeRatio, 0.90f) to Color.Black.copy(alpha = 0.82f),
-            0.90f to Color.Black.copy(alpha = 0.55f),
-            1f to Color.Transparent,
-        )
+    val maskBrush = remember(solidHeight, fadeHeight) {
+        if (solidHeight <= 0.dp) {
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                0.42f to Color.Black.copy(alpha = 0.42f),
+                0.82f to Color.Black.copy(alpha = 0.68f),
+                1f to Color.Black.copy(alpha = 0.36f),
+            )
+        } else {
+            val fadeRatio = (fadeHeight / totalHeight).coerceIn(0.12f, 0.78f)
+            val peakStop = (fadeRatio + (1f - fadeRatio) * 0.25f).coerceIn(fadeRatio + 0.02f, 0.88f)
+            Brush.verticalGradient(
+                0f to Color.Transparent,
+                fadeRatio to Color.Black.copy(alpha = 0.56f),
+                peakStop to Color.Black.copy(alpha = 0.82f),
+                0.92f to Color.Black.copy(alpha = 0.55f),
+                1f to Color.Transparent,
+            )
+        }
     }
     Box(
         modifier.fillMaxWidth().height(totalHeight)

@@ -470,6 +470,103 @@ class ProviderApiTest {
         assertEquals("apple", explanation.answerEn)
     }
 
+    @Test
+    fun geminiModelDiscoveryUsesNativeRestAndFiltersGenerateContent() = runBlocking {
+        val server = ProviderFixture(
+            200 to """{
+                "models": [
+                    {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent","countTokens"]},
+                    {"name":"models/text-embedding-004","supportedGenerationMethods":["embedContent"]},
+                    {"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]}
+                ]
+            }""",
+        )
+        val models = server.service.listModels(ProviderConfig("https://generativelanguage.googleapis.com", "", GeminiKey))
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), models)
+        val req = server.requests.single()
+        assertEquals("GET", req.method)
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", req.url)
+        assertNull(req.authorization)
+        assertEquals(GeminiKey, req.googleApiKey)
+    }
+
+    @Test
+    fun geminiNativeExplainUsesXGoogApiKeyAndThinkingBudget() = runBlocking {
+        val server = ProviderFixture(200 to geminiReply(Apple))
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-flash", GeminiKey, ReasoningEffort.OFF)
+        val explanation = server.service.explain(LookupInput("apple"), cfg)
+        val req = server.requests.single()
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", req.url)
+        assertEquals(GeminiKey, req.googleApiKey)
+        assertNull(req.authorization)
+        assertTrue(req.body.contains("\"responseMimeType\":\"application/json\""))
+        assertTrue(req.body.contains("\"thinkingBudget\":0"))
+        assertTrue(req.body.contains("\"temperature\":0.4"))
+        assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
+    fun gemini3UsesThinkingLevelInNativeRequest() = runBlocking {
+        val server = ProviderFixture(200 to geminiReply(Apple))
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com", "gemini-3-flash-preview", GeminiKey, ReasoningEffort.MINIMAL)
+        server.service.explain(LookupInput("apple"), cfg)
+        val req = server.requests.single()
+        assertTrue(req.body.contains("\"thinkingLevel\":\"minimal\""))
+        assertFalse(req.body.contains("\"thinkingBudget\""))
+    }
+
+    @Test
+    fun geminiNativeStreamingEmitsThinkingAndProgressivePreview() = runBlocking {
+        val part1 = Apple.substring(0, Apple.indexOf("\"collocations\""))
+        val part2 = Apple.substring(Apple.indexOf("\"collocations\""))
+        val sse = buildString {
+            append("data: ").append(geminiReply("reasoning step", thought = true, finishReason = null)).append("\n\n")
+            append("data: ").append(geminiReply(part1, finishReason = null)).append("\n\n")
+            append("data: ").append(geminiReply(part2, finishReason = "STOP")).append("\n\n")
+        }
+        val previews = mutableListOf<StreamingPreview>()
+        val server = ProviderFixture(Triple(200, "text/event-stream", sse))
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com", "gemini-2.5-flash", GeminiKey, ReasoningEffort.LOW)
+        val explanation = server.service.explainStreaming(LookupInput("apple"), cfg) { previews += it }
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse", server.requests.single().url)
+        assertTrue(previews.any { it.thinking })
+        assertTrue(previews.any { it.headword == "apple" && it.definitions.any { s -> s.zh == "苹果" } })
+        assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
+    fun geminiNativeVisionSendsInlineDataAndReturnsAnalysis() = runBlocking {
+        val response = """{"extracted_text":"They argued but soon made up.","detected_type":"en_sentence","payload":$EnglishSentence}"""
+        val server = ProviderFixture(200 to geminiReply(response))
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com", "gemini-2.5-flash", GeminiKey)
+        val result = server.service.explainImage("aW1hZ2U=", "", cfg)
+        val req = server.requests.single()
+        assertTrue(req.body.contains("\"inlineData\":{\"mimeType\":\"image/jpeg\",\"data\":\"aW1hZ2U=\"}"))
+        assertEquals(payload(EnglishSentence), result.explanation.analysisPayload)
+    }
+
+    @Test
+    fun geminiOpenAiCompatibleEndpointUsesBearerAndChatCompletions() = runBlocking {
+        val server = ProviderFixture(200 to reply(Apple))
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", GeminiKey, ReasoningEffort.OFF)
+        val explanation = server.service.explain(LookupInput("apple"), cfg)
+        val req = server.requests.single()
+        assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", req.url)
+        assertEquals("Bearer $GeminiKey", req.authorization)
+        assertNull(req.googleApiKey)
+        assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
+    fun geminiErrorRedactsAIzaApiKey() = runBlocking {
+        val server = ProviderFixture(400 to """{"error":{"code":400,"message":"API key not valid: $GeminiKey","status":"INVALID_ARGUMENT"}}""")
+        val cfg = ProviderConfig("https://generativelanguage.googleapis.com", "gemini-2.5-flash", GeminiKey)
+        val err = runCatching { server.service.explain(LookupInput("apple"), cfg) }.exceptionOrNull()
+        assertTrue(err is LookupFailure)
+        assertFalse(err?.message.orEmpty().contains(GeminiKey))
+        assertFalse(err?.message.orEmpty().contains("AIza"))
+    }
+
     private suspend fun accepted(text: String, answer: String): LookupResult {
         val server = ProviderFixture(200 to reply(answer))
         val input = LookupInput(text)
@@ -497,7 +594,13 @@ class ProviderApiTest {
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             val body = Buffer().also { request.body?.writeTo(it) }.readUtf8()
-            requests += SentRequest(request.method, request.url.toString(), request.header("Authorization"), body)
+            requests += SentRequest(
+                request.method,
+                request.url.toString(),
+                request.header("Authorization"),
+                request.header("x-goog-api-key"),
+                body,
+            )
             val (status, contentType, payload) = pending.removeFirst()
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(status).message("Fixture")
@@ -507,10 +610,17 @@ class ProviderApiTest {
         }
     }
 
-    private data class SentRequest(val method: String, val url: String, val authorization: String?, val body: String)
+    private data class SentRequest(
+        val method: String,
+        val url: String,
+        val authorization: String?,
+        val googleApiKey: String?,
+        val body: String,
+    )
 
     private companion object {
         const val Key = "fixture-token-value"
+        const val GeminiKey = "AIzaSyFixtureGeminiSecretKey12345"
         val Config = ProviderConfig(DefaultBaseUrl, "fixture-model", Key)
         val Apple = """{
             "word":"apple",
@@ -653,6 +763,19 @@ class ProviderApiTest {
             put("choices", JsonArray(listOf(buildJsonObject {
                 put("finish_reason", "stop")
                 put("message", buildJsonObject { put("content", content) })
+            })))
+        }.toString()
+
+        fun geminiReply(content: String, thought: Boolean = false, finishReason: String? = "STOP") = buildJsonObject {
+            put("candidates", JsonArray(listOf(buildJsonObject {
+                finishReason?.let { put("finishReason", it) }
+                put("content", buildJsonObject {
+                    put("role", "model")
+                    put("parts", JsonArray(listOf(buildJsonObject {
+                        put("text", content)
+                        if (thought) put("thought", true)
+                    })))
+                })
             })))
         }.toString()
 

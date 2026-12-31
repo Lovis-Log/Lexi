@@ -2,7 +2,6 @@
 
 (() => {
   const language = document.querySelector("#language");
-  const replay = document.querySelector(".replay");
   const parallel = document.querySelector(".parallel");
   const flash = document.querySelector(".deck .flash");
   const dialog = document.querySelector("dialog");
@@ -23,26 +22,48 @@
   language.onclick = () => setLanguage(language.lang === "en" ? "en" : "zh");
   setLanguage("zh");
 
-  // Reveal both answers at overlapping intervals without reflowing their text.
-  function play() {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    parallel.querySelectorAll("article").forEach((card,i) => {
-      card.querySelectorAll("div,p").forEach((line,j) => {
-        line.getAnimations().forEach(animation => animation.cancel());
-        line.animate([{clipPath:"inset(0 100% 0 0)"},{clipPath:"inset(0 0% 0 0)"}],
-          {delay:i*480+j*610, duration:j ? 1250 : 700, fill:"backwards", easing:"ease-out"});
-      });
+  // Animation timelines pause in place, even if the section leaves midway through a line.
+  const playback = new IntersectionObserver(([entry]) => {
+    parallel.classList.toggle("playing", entry.isIntersecting);
+  });
+  playback.observe(parallel);
+
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const targets = [...document.querySelectorAll("section:not(.hero) .wrap > *, .pair article")]
+      .filter(node => !node.matches(".pair"));
+    const reveal = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add("arrived");
+        reveal.unobserve(entry.target);
+      }
+    }, {threshold: .01, rootMargin: "0px 0px 60px 0px"});
+    const checkVisible = () => {
+      for (const node of targets) {
+        if (node.classList.contains("arrived")) continue;
+        if (node.getBoundingClientRect().top < innerHeight + 60) {
+          node.classList.add("arrived");
+          reveal.unobserve(node);
+        }
+      }
+    };
+    targets.forEach(node => {
+      node.classList.add("reveal");
+      if (node.getBoundingClientRect().top < innerHeight * 0.95) node.classList.add("arrived");
+      else reveal.observe(node);
     });
+    addEventListener("hashchange", () => requestAnimationFrame(checkVisible));
   }
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) replay.hidden = true;
-  replay.onclick = play;
-  const observer = new IntersectionObserver(entries => {
-    if (entries.some(entry => entry.isIntersecting)) {
-      play();
-      observer.disconnect();
-    }
-  },{threshold:.55});
-  observer.observe(parallel);
+
+  // The same grid transition handles page disclosures and dynamically created phone cards.
+  document.addEventListener("click", event => {
+    const trigger = event.target.closest(".disclosure");
+    if (!trigger) return;
+    const panel = document.getElementById(trigger.getAttribute("aria-controls"));
+    const expanded = trigger.getAttribute("aria-expanded") === "true";
+    trigger.setAttribute("aria-expanded", !expanded);
+    panel.inert = expanded;
+  });
 
   const excerpt = document.querySelector(".excerpt");
   const typed = document.querySelector(".typed span");

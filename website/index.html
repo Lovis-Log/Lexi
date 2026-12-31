@@ -6,10 +6,10 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <title>Lexi — Android 中英词典</title>
-  <meta name="description" content="Lexi 是一款开源 Android 中英词典，支持划词查询、双语联想和离线复习。">
+  <meta name="description" content="Lexi 是一款轻量开源的 Android 中英词典。用自己的 AI 接口查词、读懂长句，支持划词、拍照取词和离线复习。">
   <meta name="theme-color" content="#ffffff">
   <meta property="og:title" content="Lexi — Android 中英词典">
-  <meta property="og:description" content="选中即查，关掉就回到原文。">
+  <meta property="og:description" content="Lexi 是一款轻量开源的 Android 中英词典。用自己的 AI 接口查词、读懂长句，支持划词、拍照取词和离线复习。">
   <meta property="og:url" content="https://lexi.lovismind.top/">
   <meta property="og:type" content="website">
   <link rel="canonical" href="https://lexi.lovismind.top/">
@@ -23,6 +23,7 @@
 <body id="top">
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <defs>
+      <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 14q0 1 2 1h8q2 0 2-1l1-14M10 10v7m4-7v7"/></symbol>
       <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.2"/><path d="m16 16 5 5"/></symbol>
       <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
       <symbol id="history" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5V12l3.5 2"/></symbol>
@@ -59,10 +60,10 @@
     <section class="hero" data-enter>
       <div class="wrap">
         <div class="intro">
-          <h1 data-i18n="title">查个词，<br>接着读。</h1>
-          <p data-i18n="tagline">顺手的 Android 中英词典。<br>选中即查，关掉就回到原文。</p>
+          <h1 data-i18n="title">极简 AI 词典，<br>让查词不止释义。</h1>
+          <p data-i18n="tagline">轻量、开源的 Android 中英词典。<br>接入自己的 AI 接口，划词或拍照就能查。</p>
           <div class="actions">
-            <a class="primary" href="https://github.com/Lovis-Log/Lexi/releases/download/v0.3.0/Lexi-v0.3.0.apk"><svg><use href="#get"/></svg><span data-i18n="version">下载 v0.3.0</span></a>
+            <a class="primary" href="https://github.com/Lovis-Log/Lexi/releases/download/v0.3.1/Lexi-v0.3.1.apk"><svg><use href="#get"/></svg><span data-i18n="version">下载 v0.3.1</span></a>
             <a class="link" href="https://github.com/Lovis-Log/Lexi">GitHub <svg><use href="#arrow"/></svg></a>
           </div>
         </div>
@@ -82,17 +83,31 @@
               <button data-theme="light" data-label="light" aria-pressed="true"><svg><use href="#sun"/></svg></button>
               <button data-theme="dark" data-label="dark" aria-pressed="false"><svg><use href="#moon"/></svg></button>
             </div>
-            <button data-scene="result" data-i18n="lookup">查「心照不宣」</button>
-            <button data-scene="library" data-i18n="library">词库</button>
-            <button data-scene="review" data-i18n="review">复习</button>
+            <div class="samples">
+              <button data-scene="result" data-word="toggle" lang="en">toggle</button>
+              <button data-scene="result" data-word="心照不宣" lang="zh-CN">心照不宣</button>
+            </div>
           </div>
         </div>
       </div>
     </section>
-    <section class="stream night" id="features">
+    <section class="depth" id="features">
       <div class="wrap">
-        <h2 data-i18n="stream">接着查，不用等。</h2>
-        <p data-i18n="parallel">释义陆续显示，切走也能查完。</p>
+        <div>
+          <h2 data-i18n="depth">这里的 tacit，<br>是默契还是默许？</h2>
+          <p data-i18n="reading">对照英美音标，按词性看释义。双语例句展示常用句型和搭配。</p>
+          <p data-i18n="nuance">从词根和核心意象理解词义，分清近义词，避开中式英语。输入中文找英文说法，贴上长句看结构。</p>
+        </div>
+        <div class="usage">
+          <div><strong>tacit</strong> agreement<p data-i18n="agreement">两人很有默契，谁也没提那件事。</p></div>
+          <div><strong>tacit</strong> consent<p data-i18n="consent">她没说话，大家就当她默许了。</p></div>
+        </div>
+      </div>
+    </section>
+    <section class="stream night">
+      <div class="wrap">
+        <h2 data-i18n="stream">几个词一起查。</h2>
+        <p data-i18n="parallel">释义和例句陆续出现。接着查下一个，上一条会在后台查完，存入历史。</p>
         <div class="parallel">
           <article>
             <h3>serendipity</h3>
@@ -107,15 +122,16 @@
             <p>She mentioned it <strong>in passing</strong>.</p>
           </article>
         </div>
-        <button class="link replay"><svg><use href="#flip"/></svg><span data-i18n="replay">重播</span></button>
       </div>
     </section>
     <section class="features">
       <div class="wrap">
-        <h2 data-i18n="remember">随手存，慢慢记。</h2>
+        <h2 data-i18n="remember">给生词加个批注。</h2>
+        <p data-i18n="organize">点星标或写批注就能收藏。长按多选时，液态玻璃工具栏浮在上方，词条不挪位。</p>
         <div class="pair">
           <article class="suggest">
-            <h3 data-i18n="predict">离线联想</h3>
+            <h3 data-i18n="predict">离线输入联想</h3>
+            <p data-i18n="lexicons">内置 66,303 个英文词条和 16,465 个中文词条。</p>
             <div class="preview">
               <div class="typed"><svg><use href="#search"/></svg><span>ser</span><button data-label="clear" hidden><svg><use href="#close"/></svg></button></div>
               <div class="matches">
@@ -126,7 +142,8 @@
             </div>
           </article>
           <article class="deck">
-            <h3 data-i18n="reviewTitle">翻卡复习</h3>
+            <h3 data-i18n="reviewTitle">离线翻卡复习</h3>
+            <p data-i18n="schedule">复习默认关闭，可随时在设置里开启。FSRS-6 根据评分安排下次复习。</p>
             <button class="flash" data-label="turn" aria-pressed="false">
               <span class="face"><b>serene</b><small>/səˈriːn/</small><span><svg><use href="#note"/></svg><span data-i18n="sampleNote">清晨的湖面</span></span></span>
               <span class="face reverse"><b data-i18n="serene">宁静的</b><small>The lake was serene at dawn.</small></span>
@@ -139,20 +156,23 @@
     <section class="privacy night" id="privacy">
       <div class="wrap">
         <div>
-          <h2 data-i18n="local">词库留在手机里。</h2>
-          <p data-i18n="direct">用自己的 API Key 查词。<br>没网也能复习。</p>
+          <h2 data-i18n="local">AI 由你选，<br>词库留在手机里。</h2>
+          <p data-i18n="direct">用自己的 API 密钥直连 DeepSeek、OpenAI 或 Google Gemini，也支持兼容 OpenAI 的 HTTPS 接口。</p>
         </div>
         <div class="details">
-          <details name="data" open>
-            <summary><span data-i18n="storage">本机</span><svg><use href="#more"/></svg></summary>
-            <p data-i18n="stored">词库、历史和进度</p>
-            <a href="https://github.com/Lovis-Log/Lexi#数据与备份" class="link"><span data-i18n="backup">导出备份</span><svg><use href="#arrow"/></svg></a>
-          </details>
-          <details name="data">
-            <summary><span data-i18n="service">查词服务</span><svg><use href="#more"/></svg></summary>
-            <p data-i18n="sent">查词时，输入的词句、补充的语境和主动提交的图片会发给所选服务。</p>
-            <p data-i18n="keystore">密钥由 Android Keystore 保护。</p>
-          </details>
+          <button class="disclosure" aria-expanded="true" aria-controls="cost"><span data-i18n="cost">需要注册或订阅吗？</span><svg aria-hidden="true"><use href="#more"/></svg></button>
+          <div class="panel" id="cost">
+            <div><p data-i18n="fees">Lexi 免费无广告，无需注册或订阅。AI 用量由服务商计费，Lexi 不加价。</p></div>
+          </div>
+          <button class="disclosure" aria-expanded="false" aria-controls="storage"><span data-i18n="storage">哪些数据留在手机里？</span><svg aria-hidden="true"><use href="#more"/></svg></button>
+          <div class="panel" id="storage" inert>
+            <div><p data-i18n="stored">词库、历史、批注和复习进度。可备份为 JSON，也能预览词库并导出 A4 PDF。</p>
+              <a href="https://github.com/Lovis-Log/Lexi#核心特点" class="link"><span data-i18n="backup">备份与导出</span><svg><use href="#arrow"/></svg></a></div>
+          </div>
+          <button class="disclosure" aria-expanded="false" aria-controls="service"><span data-i18n="service">AI 服务商会收到什么？</span><svg aria-hidden="true"><use href="#more"/></svg></button>
+          <div class="panel" id="service" inert>
+            <div><p data-i18n="sent">查词时发送词句和你补充的语境。拍照查词只发送框选区域，需要支持识图的模型。</p><p data-i18n="keystore">API 密钥在本机加密保存，由 Android Keystore 保护。</p></div>
+          </div>
         </div>
       </div>
     </section>
@@ -160,9 +180,9 @@
       <div class="wrap">
         <img src="./assets/lexi.svg" width="90" height="90" alt="">
         <h2>Lexi <span>for Android</span></h2>
-        <p>v0.3.0 · Android 8.0+</p>
+        <p>v0.3.1 · Android 8.0+</p>
         <div class="actions">
-          <a class="primary" href="https://github.com/Lovis-Log/Lexi/releases/download/v0.3.0/Lexi-v0.3.0.apk"><svg><use href="#get"/></svg><span data-i18n="apk">下载 APK</span></a>
+          <a class="primary" href="https://github.com/Lovis-Log/Lexi/releases/download/v0.3.1/Lexi-v0.3.1.apk"><svg><use href="#get"/></svg><span data-i18n="apk">下载 APK</span></a>
           <button class="link" id="scan"><svg><use href="#qr"/></svg><span data-i18n="scan">扫码下载</span></button>
         </div>
       </div>
@@ -179,7 +199,7 @@
   <dialog aria-labelledby="qr-title">
     <button data-label="close"><svg><use href="#close"/></svg></button>
     <h3 id="qr-title" data-i18n="scan">扫码下载</h3>
-    <img src="./assets/download-qr.svg" width="246" height="246" alt="Lexi v0.3.0 APK">
+    <img src="./assets/download-qr.svg" width="246" height="246" alt="Lexi v0.3.1 APK">
   </dialog>
 </body>
 </html>

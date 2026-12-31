@@ -17,7 +17,7 @@ internal data class Appearance(
     val atmosphere: Atmosphere = Atmosphere.CLOUDS,
     val accent: Accent = Accent.BLUE,
     val dailyLimit: Int = 20,
-    val reviewEnabled: Boolean = true,
+    val reviewEnabled: Boolean = false,
     val readingSize: ReadingSize = ReadingSize.SMALL,
 )
 
@@ -34,7 +34,7 @@ internal class AppearanceSettings(context: Context) {
             readingSize = ReadingSize.entries.firstOrNull { it.name == preferences.getString("reading_size", null) }
                 ?: ReadingSize.SMALL,
             dailyLimit = preferences.getInt("daily_limit", 20).coerceIn(5, 50),
-            reviewEnabled = preferences.getBoolean("review_enabled", true),
+            reviewEnabled = preferences.getBoolean("review_enabled", false),
         ),
     )
     val state = mutable.asStateFlow()

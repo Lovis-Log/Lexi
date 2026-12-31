@@ -241,7 +241,7 @@ internal fun GlassSecondaryPillButton(
 @Composable
 internal fun GlassActionOptionRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
     enabled: Boolean = true,
@@ -278,13 +278,15 @@ internal fun GlassActionOptionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,12 +26,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -58,6 +66,7 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     val working by model.working.collectAsStateWithLifecycle()
     val cards by model.cards.collectAsStateWithLifecycle()
     var choosePdf by rememberSaveable { mutableStateOf(false) }
+    var previewPdfIds by rememberSaveable { mutableStateOf<List<String>?>(null) }
     val appearance = LocalAppearance.current
 
     // Hoisted accordion expansion state so system Back collapses ALL open sections first.
@@ -69,7 +78,7 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             expandedSections = expandedSections + SettingSection.ENDPOINT.name
         }
     }
-    BackHandler(enabled = expandedSections.isNotEmpty() && !choosePdf) {
+    BackHandler(enabled = expandedSections.isNotEmpty() && !choosePdf && previewPdfIds == null) {
         expandedSections = emptyList()
     }
 
@@ -85,20 +94,55 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) {
         it?.let(model::export)
     }
-    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) {
-        model.finishPdfExport(it)
+    val savePdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (model.finishPdfExport(uri)) {
+            previewPdfIds = null
+            choosePdf = false
+        }
     }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         it?.let(model::restore)
     }
     LaunchedEffect(Unit) { model.loadProvider() }
 
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > 0
     val dockBottom = LocalDockBottomInset.current
-    Column(
-        modifier.imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = dockBottom + 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    val listLayer = rememberGraphicsLayer()
+    val listOrigin = remember { mutableStateOf(Offset.Zero) }
+    val bottomSolid by animateDpAsState(
+        if (imeVisible) 0.dp else (dockBottom - 44.dp).coerceAtLeast(0.dp),
+        spring(dampingRatio = 0.88f, stiffness = 420f),
+        label = "Settings bottom fade height",
+    )
+    val bottomFadeHeight = if (imeVisible) 28.dp else 36.dp
+    val bottomMinAlpha = if (imeVisible) 0.14f else 0.08f
+    Box(
+        modifier.fillMaxHeight().imePadding()
+            .onGloballyPositioned { listOrigin.value = it.positionInRoot() },
     ) {
+        Column(
+            Modifier.fillMaxSize()
+                .drawWithContent {
+                    listLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(listLayer)
+                }
+                .edgeListFadeMask(
+                    topSolidHeight = 0.dp,
+                    topFadeHeight = 20.dp,
+                    bottomSolidHeight = bottomSolid,
+                    bottomFadeHeight = bottomFadeHeight,
+                    bottomMinAlpha = bottomMinAlpha,
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 18.dp,
+                    end = 18.dp,
+                    top = 16.dp,
+                    bottom = if (imeVisible) 20.dp else dockBottom + 20.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         PageTitle(tr("设置", "Settings"))
         SettingsGroup {
             SettingsRow(
@@ -239,11 +283,35 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                 onExpandedChange = { setExpanded(SettingSection.INFO, it) },
             ) { AboutLexi() }
         }
+        }
+        TopEdgeFadeOverlay(
+            listLayer = listLayer,
+            solidHeight = 0.dp,
+            fadeHeight = 20.dp,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        BottomEdgeFadeOverlay(
+            listLayer = listLayer,
+            listOrigin = { listOrigin.value },
+            solidHeight = bottomSolid,
+            fadeHeight = bottomFadeHeight,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
     if (choosePdf) PdfCardPickerSheet(cards, onClose = { choosePdf = false }) { ids ->
-        choosePdf = false
-        model.preparePdfExport(ids)
-        savePdf.launch("Lexi-vocabulary.pdf")
+        previewPdfIds = ArrayList(ids)
+    }
+    previewPdfIds?.let { ids ->
+        PdfPreviewDialog(
+            cardIds = ids,
+            model = model,
+            working = working,
+            onDismiss = { previewPdfIds = null },
+            onExport = { file, count ->
+                model.preparePdfExport(ids, previewFile = file, cardCount = count)
+                savePdf.launch("Lexi-vocabulary.pdf")
+            },
+        )
     }
 }
 
@@ -377,21 +445,39 @@ private fun PdfCardPickerSheet(cards: List<SavedCard>, onClose: () -> Unit, onEx
             }
             HorizontalDivider(color = LocalLexiGlass.current.divider)
             LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
+                Modifier.weight(1f).fillMaxWidth()
+                    .edgeListFadeMask(
+                        topSolidHeight = 0.dp,
+                        topFadeHeight = 12.dp,
+                        bottomSolidHeight = 0.dp,
+                        bottomFadeHeight = 14.dp,
+                    ),
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             ) {
                 groups.forEach { (day, entries) ->
                     val ids = entries.mapTo(linkedSetOf(), SavedCard::id)
+                    val dayState = when {
+                        ids.all { it in selected } -> ToggleableState.On
+                        ids.any { it in selected } -> ToggleableState.Indeterminate
+                        else -> ToggleableState.Off
+                    }
                     item(key = "select-$day") {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                Modifier.padding(top = 8.dp).triStateToggleable(
+                                    state = dayState,
+                                    role = Role.Checkbox,
+                                    onClick = { toggle(ids) },
+                                ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                TriStateCheckbox(state = dayState, onClick = null)
+                            }
                             Box(Modifier.weight(1f)) {
                                 DateGroupHeading(day, entries.size, dates.isExpanded(day)) { dates.toggle(day) }
-                            }
-                            TextButton(onClick = { toggle(ids) }) {
-                                Text(
-                                    if (selected.containsAll(ids)) tr("取消当天", "Deselect day")
-                                    else tr("全选当天", "Select day"),
-                                )
                             }
                         }
                     }
@@ -401,7 +487,7 @@ private fun PdfCardPickerSheet(cards: List<SavedCard>, onClose: () -> Unit, onEx
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 46.dp)
                                     .toggleable(checked, role = Role.Checkbox) { toggle(setOf(card.id)) }
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    .padding(start = 24.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -437,7 +523,7 @@ private fun PdfCardPickerSheet(cards: List<SavedCard>, onClose: () -> Unit, onEx
             ) {
                 GlassSecondaryPillButton(tr("取消", "Cancel"), onClick = close)
                 GlassPrimaryPillButton(
-                    label = tr("导出所选 (${selected.size})", "Export selected (${selected.size})"),
+                    label = tr("预览 PDF (${selected.size})", "Preview PDF (${selected.size})"),
                     enabled = selected.isNotEmpty(),
                     onClick = { onExport(selected.toList()) },
                 )
