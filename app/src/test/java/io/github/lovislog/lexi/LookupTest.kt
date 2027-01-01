@@ -100,15 +100,20 @@ class LookupTest {
         fun shape(input: String) = lexiJson.parseToJsonElement(LookupInput(input).systemPrompt.trim().substringAfterLast('\n'))
             as kotlinx.serialization.json.JsonObject
         val keys = listOf(
-            "query_type", "word", "lemma", "syllables", "phonetics", "pos_tags", "frequency_level", "cefr_level",
-            "context_adaptation_note", "definitions", "english_equivalents", "core_image", "grammar_skeleton",
-            "context_examples", "cultural_note_zh", "scene_companions", "collocations", "synonyms", "etymology_network",
-            "chinglish_warnings",
+            "query_type", "word", "phonetics", "definitions",
+            "pos_tags", "syllables", "lemma", "frequency_level", "cefr_level", "context_adaptation_note",
+            "core_image", "grammar_skeleton", "context_examples", "cultural_note_zh", "scene_companions",
+            "collocations", "synonyms", "etymology_network", "chinglish_warnings",
         )
         assertEquals(keys, shape("ice cream").keys.toList())
-        assertTrue(shape("多管闲事").keys.take(5).contains("english_equivalents"))
+        val zhKeys = shape("多管闲事").keys.toList()
+        assertTrue(zhKeys.take(5).contains("english_equivalents"))
+        assertFalse(zhKeys.contains("definitions"))
         for (query in listOf("apple", "多管闲事", "我想回家。", "I left.", "apple 是什么")) {
-            assertFalse(LookupInput(query).systemPrompt.contains("review_card"))
+            val prompt = LookupInput(query).systemPrompt
+            assertFalse(prompt.contains("review_card"))
+            assertFalse(prompt.contains("usage_note_en"))
+            assertFalse(prompt.contains("relation_zh"))
         }
         assertFalse(visionSystemPrompt.contains("review_card"))
     }

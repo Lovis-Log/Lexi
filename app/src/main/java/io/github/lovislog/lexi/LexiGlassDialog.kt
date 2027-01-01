@@ -9,6 +9,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -172,18 +177,50 @@ internal fun GlassPrimaryPillButton(
     enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
     val interaction = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        modifier = modifier.heightIn(min = 44.dp).liquidPress(interaction, pressedScale = 0.95f),
-        shape = CircleShape,
-        color = if (enabled) colors.primary else colors.primary.copy(alpha = 0.36f),
-        contentColor = colors.onPrimary,
+    val fill = if (enabled) colors.primary else colors.primary.copy(alpha = 0.36f)
+    val rim = remember(glass, enabled) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = if (enabled) (if (glass.isDark) 0.30f else 0.44f) else 0.10f),
+                Color.Transparent,
+                Color.White.copy(alpha = if (enabled) 0.16f else 0.04f),
+            ),
+        )
+    }
+    val topGlow = remember(enabled) {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (enabled) 0.20f else 0.04f),
+            0.55f to Color.Transparent,
+            1f to Color.Black.copy(alpha = if (enabled) 0.06f else 0f),
+        )
+    }
+    Box(
+        modifier
+            .heightIn(min = 42.dp)
+            .liquidPress(interaction, pressedScale = 0.955f)
+            .clip(CircleShape)
+            .background(fill)
+            .background(topGlow)
+            .border(0.6.dp, rim, CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
         Box(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.onPrimary.copy(alpha = if (enabled) 1f else 0.72f),
+                maxLines = 1,
+            )
         }
     }
 }
@@ -197,14 +234,16 @@ internal fun GlassDangerPillButton(
 ) {
     val glass = LocalLexiGlass.current
     val interaction = remember { MutableInteractionSource() }
+    val fill = if (enabled) glass.dangerBg else glass.dangerBg.copy(alpha = 0.45f)
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.heightIn(min = 44.dp).liquidPress(interaction, pressedScale = 0.95f),
+        modifier = modifier.heightIn(min = 42.dp).liquidPress(interaction, pressedScale = 0.955f),
         shape = CircleShape,
-        color = if (enabled) glass.dangerBg else glass.dangerBg.copy(alpha = 0.45f),
+        color = fill,
         contentColor = glass.dangerInk,
+        border = BorderStroke(0.6.dp, glass.dangerInk.copy(alpha = if (enabled) 0.22f else 0.08f)),
     ) {
         Box(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -222,18 +261,123 @@ internal fun GlassSecondaryPillButton(
     val glass = LocalLexiGlass.current
     val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
+    val fill = if (glass.isDark) Color(0x20FFFFFF) else Color(0xCCFFFFFF)
+    val border = if (glass.isDark) Color(0x22FFFFFF) else Color(0x181D1D1F)
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
-        modifier = modifier.heightIn(min = 44.dp).liquidPress(interaction, pressedScale = 0.95f),
+        modifier = modifier.heightIn(min = 42.dp).liquidPress(interaction, pressedScale = 0.955f),
         shape = CircleShape,
-        color = glass.insetFill,
-        contentColor = colors.onSurface,
-        border = BorderStroke(0.8.dp, glass.insetBorder),
+        color = if (enabled) fill else fill.copy(alpha = 0.48f),
+        contentColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.42f),
+        border = BorderStroke(0.65.dp, border),
     ) {
         Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
             Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+internal fun GlassBarActionButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    val glass = LocalLexiGlass.current
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .height(40.dp)
+            .liquidPress(interaction, pressedScale = 0.95f)
+            .clip(CircleShape)
+            .background(if (enabled) glass.insetFill else Color.Transparent)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) tint else tint.copy(alpha = 0.36f),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+internal fun GlassDangerIconPill(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    standaloneBackdrop: GraphicsLayer? = null,
+    standaloneOrigin: (() -> Offset)? = null,
+) {
+    val glass = LocalLexiGlass.current
+    val colors = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
+    val iconColor = if (enabled) glass.dangerInk else colors.onSurface.copy(alpha = 0.34f)
+    if (standaloneBackdrop != null) {
+        val tint = if (enabled) {
+            if (glass.isDark) Color(0x52C93B43) else Color(0xB8FFE5E6)
+        } else {
+            glass.chrome.copy(alpha = if (glass.isDark) 0.42f else 0.54f)
+        }
+        LiquidGlassBackdrop(
+            modifier = modifier
+                .size(width = 64.dp, height = 46.dp)
+                .liquidPress(interaction, pressedScale = 0.93f)
+                .clip(CircleShape)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = label,
+                    onClick = onClick,
+                ),
+            shape = CircleShape,
+            cornerRadius = 46.dp,
+            variant = GlassVariant.CHROME,
+            useSceneBackdrop = false,
+            customBackdrop = standaloneBackdrop,
+            customBackdropOrigin = standaloneOrigin,
+            tintOverlay = tint,
+            elevation = 4.dp,
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                TrashMark(color = iconColor, modifier = Modifier.size(20.dp))
+            }
+        }
+    } else {
+        Box(
+            modifier
+                .size(width = 52.dp, height = 40.dp)
+                .liquidPress(interaction, pressedScale = 0.93f)
+                .clip(CircleShape)
+                .background(if (enabled) glass.dangerBg.copy(alpha = if (glass.isDark) 0.85f else 0.92f) else glass.insetFill)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = label,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            TrashMark(color = iconColor, modifier = Modifier.size(19.dp))
         }
     }
 }

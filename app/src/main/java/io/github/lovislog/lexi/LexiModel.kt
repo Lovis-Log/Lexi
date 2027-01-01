@@ -352,20 +352,31 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
     private var pendingPdfIds: List<String> = emptyList()
     private var pendingPdfFile: java.io.File? = null
     private var pendingPdfCount: Int = 0
+    private var pendingPdfColorTheme: PdfColorTheme = PdfColorTheme.BLUE
 
-    suspend fun generatePdfPreview(ids: List<String>): Pair<java.io.File, Int> =
-        repository.generatePdfPreviewFile(application.cacheDir, ids)
+    suspend fun generatePdfPreview(
+        ids: List<String>,
+        colorTheme: PdfColorTheme = appearance.value.accent.toPdfColorTheme(),
+    ): Pair<java.io.File, Int> =
+        repository.generatePdfPreviewFile(application.cacheDir, ids, colorTheme)
 
-    fun preparePdfExport(ids: List<String>, previewFile: java.io.File? = null, cardCount: Int = ids.size) {
+    fun preparePdfExport(
+        ids: List<String>,
+        previewFile: java.io.File? = null,
+        cardCount: Int = ids.size,
+        colorTheme: PdfColorTheme = appearance.value.accent.toPdfColorTheme(),
+    ) {
         pendingPdfIds = ids
         pendingPdfFile = previewFile
         pendingPdfCount = cardCount
+        pendingPdfColorTheme = colorTheme
     }
 
     fun finishPdfExport(uri: Uri?): Boolean {
         val ids = pendingPdfIds
         val file = pendingPdfFile
         val count = pendingPdfCount
+        val theme = pendingPdfColorTheme
         pendingPdfIds = emptyList()
         pendingPdfFile = null
         pendingPdfCount = 0
@@ -378,7 +389,7 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
             showNotice(LocalizedText("请重新选择要导出的词卡。", "Select the cards to export again."))
             return false
         }
-        exportPdf(uri, ids)
+        exportPdf(uri, ids, theme)
         return true
     }
 
@@ -391,8 +402,8 @@ internal class LexiModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun exportPdf(uri: Uri, ids: List<String>) = action {
-        val count = repository.exportPdf(uri, ids)
+    private fun exportPdf(uri: Uri, ids: List<String>, colorTheme: PdfColorTheme) = action {
+        val count = repository.exportPdf(uri, ids, colorTheme)
         mutableNotice.value = LocalizedText("已导出 $count 张卡片至 PDF", "Exported $count cards to PDF")
     }
 

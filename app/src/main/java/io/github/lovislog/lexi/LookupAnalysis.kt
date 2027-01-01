@@ -18,9 +18,9 @@ data class EnglishSegment(val text: String, val query: String?, @SerialName("is_
 @Serializable
 data class SceneCompanion(
     val en: String,
-    val phonetic: String,
+    val phonetic: String = "",
     val zh: String,
-    @SerialName("relation_zh") val relationZh: String,
+    @SerialName("relation_zh") val relationZh: String = "",
 )
 
 @Serializable
@@ -44,7 +44,7 @@ data class WordAnalysis(
     val phonetics: Phonetics = Phonetics("", ""),
     @SerialName("core_image") val coreImage: CoreImage = CoreImage("", ""),
     @SerialName("grammar_skeleton") val grammarSkeleton: List<String> = emptyList(),
-    val definitions: List<Sense>,
+    val definitions: List<Sense> = emptyList(),
     val collocations: List<Collocation> = emptyList(),
     @SerialName("context_examples") val contextExamples: List<Example> = emptyList(),
     val synonyms: List<SynonymContrast> = emptyList(),
@@ -96,7 +96,7 @@ data class WordAnalysis(
 data class Phonetics(val us: String, val uk: String)
 
 @Serializable
-data class CoreImage(val zh: String, val en: String)
+data class CoreImage(val zh: String = "", val en: String = "")
 
 @Serializable
 data class Collocation(
@@ -364,7 +364,14 @@ internal fun LookupInput.decodeAnalysis(
 private fun LookupInput.decodeWord(
     payload: JsonObject, schema: JsonObject, data: MutableMap<String, JsonElement>, type: String,
 ): WordAnalysis {
-    val word = payload.requiredText("word")
+    val chinese = type == "zh_term"
+    val rawWord = payload.text("word").trim()
+    val fallbackCandidateEn = ((payload["english_equivalents"] as? JsonArray)
+        ?.firstOrNull() as? JsonObject)?.text("en")?.trim().orEmpty()
+    val word = rawWord.ifBlank { if (chinese) fallbackCandidateEn else "" }
+    if (word.isBlank() || word.length > 1600) throw AnalysisFormatFailure("word")
+    data["word"] = JsonPrimitive(word)
+
     // Keep valid senses even when one optional example was returned in the wrong shape.
     if ("definitions" !in data && payload["definitions"] is JsonArray) {
         val shape = schema.getValue("definitions") as JsonArray
@@ -377,13 +384,10 @@ private fun LookupInput.decodeWord(
         if (repaired.schemaIssue(shape, "definitions") == null) data["definitions"] = repaired
     }
     val definitions = data["definitions"] as? JsonArray
-    if (definitions.isNullOrEmpty()) throw AnalysisFormatFailure("definitions")
+    if (!chinese && definitions.isNullOrEmpty()) throw AnalysisFormatFailure("definitions")
     val review = payload.optionalObject("review_card_summary", schema)
     data["review_card_summary"] = review
     val raw = lexiJson.decodeFromJsonElement<WordAnalysis>(JsonObject(data))
-    raw.invalidField()?.let { throw AnalysisFormatFailure(it) }
-    val chinese = type == "zh_term"
-    if (raw.definitions.any { !it.en.isEnglishExpression() }) throw AnalysisFormatFailure("definitions.en")
     val explicitLemma = raw.lemma?.trim()?.takeIf { !chinese && it.isNotBlank() && it.length <= 160 && !it.containsHan() }
     val candidates = raw.englishEquivalents.filter { it.en.isEnglishExpression() }
         .distinctBy { it.en.lowercase() }.take(3).map { it.copy(example = it.example?.usableExample()) }
@@ -392,9 +396,25 @@ private fun LookupInput.decodeWord(
     } else emptyList()
     val head = equivalents.firstOrNull()?.en ?: word
     if (!head.isEnglishExpression()) throw AnalysisFormatFailure(if (chinese) "english_equivalents" else "word")
+    val sourceZh = if (chinese) raw.sourceZh?.takeIf(String::isNotBlank) ?: text else null
+    val synthesizedSenses = if (chinese && raw.definitions.isEmpty()) {
+        equivalents.map { eq ->
+            Sense(
+                pos = eq.pos,
+                en = eq.en,
+                zh = eq.nuanceZh.ifBlank { sourceZh ?: text },
+                example = eq.example,
+            )
+        }
+    } else {
+        raw.definitions.map { it.copy(example = it.example?.usableExample()) }
+    }
+    val validatedRaw = raw.copy(word = head, definitions = synthesizedSenses)
+    validatedRaw.invalidField()?.let { throw AnalysisFormatFailure(it) }
+    if (validatedRaw.definitions.any { !it.en.isEnglishExpression() }) throw AnalysisFormatFailure("definitions.en")
     val lemma = explicitLemma ?: head.takeIf { !chinese && it.length <= 160 }
     val examples = raw.contextExamples.mapNotNull(Example::usableExample)
-    val senses = raw.definitions.map { it.copy(example = it.example?.usableExample()) }
+    val senses = validatedRaw.definitions
     val targets = listOfNotNull(head, explicitLemma).distinct().joinToString("|") { Regex.escape(it) }
     val clozePattern = Regex("(?<![\\p{L}\\p{N}])(?:$targets)(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
     val reviewExamples = examples + listOfNotNull(equivalents.firstOrNull()?.example) + senses.mapNotNull(Sense::example)
@@ -422,7 +442,7 @@ private fun LookupInput.decodeWord(
         etymologyNetwork = raw.etymologyNetwork.copy(
             relatedWords = raw.etymologyNetwork.relatedWords.filter { it.word.isEnglishExpression() },
         ),
-        sourceZh = if (chinese) raw.sourceZh?.takeIf(String::isNotBlank) ?: text else null,
+        sourceZh = sourceZh,
         englishEquivalents = equivalents,
         chineseSubType = raw.chineseSubType?.takeIf { chinese && it in setOf("zh_vocab", "zh_idiom") },
         sceneCompanions = raw.sceneCompanions.usable(),
@@ -552,6 +572,10 @@ private fun List<SceneCompanion>.usable() = filter { LookupInput(it.en).isValid(
 
 private fun LookupInput.usableContext(note: String?) = note?.takeIf { context.isNotBlank() && it.isNotBlank() }
 
+private val OptionalJsonFields = setOf(
+    "phonetic_us", "phonetic_uk", "pos", "usage_label_zh", "nuance_zh", "scene", "contrast_example", "tone",
+)
+
 private fun JsonElement.schemaIssue(schema: JsonElement, path: String): String? {
     val label = path.ifEmpty { "JSON" }
     return when (schema) {
@@ -561,7 +585,7 @@ private fun JsonElement.schemaIssue(schema: JsonElement, path: String): String? 
                 val field = if (path.isEmpty()) key else "$path.$key"
                 val value = get(key)
                 when {
-                    key == "example" && (value == null || value == JsonNull) -> null
+                    (key == "example" || key in OptionalJsonFields) && (value == null || value == JsonNull) -> null
                     value == null && generatedByApp(key) -> null
                     value == null -> field
                     else -> value.schemaIssue(shape, field)
@@ -641,6 +665,15 @@ internal data class StreamingPreview(
     val toneAndScene: String = "",
     val equivalentCards: List<EnglishEquivalent> = emptyList(),
     val examples: List<Example> = emptyList(),
+    val culturalNoteZh: String = "",
+    val sceneCompanions: List<SceneCompanion> = emptyList(),
+    val collocations: List<Collocation> = emptyList(),
+    val synonyms: List<SynonymContrast> = emptyList(),
+    val etymologyRoot: String = "",
+    val relatedWords: List<RelatedWord> = emptyList(),
+    val chinglishWarnings: List<ChinglishWarning> = emptyList(),
+    val chineseSubType: String = "",
+    val grammarBreakdownZh: String = "",
 ) {
     val hasCoreContent: Boolean
         get() = when (queryType) {
@@ -772,6 +805,36 @@ internal fun extractStreamingPreview(raw: String, query: String, thinking: Boole
             item.text("usage_label_zh"), item.text("nuance_zh"), (item["example"] as? JsonObject)?.previewExample(),
         )
     }.distinctBy { it.en.lowercase() }.take(3)
+    val etymology = root["etymology_network"] as? JsonObject
+    val related = (etymology?.get("related_words") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+        .mapNotNull { item ->
+            val w = item.text("word").trim()
+            val zh = item.text("zh").trim()
+            if (w.isBlank()) null else RelatedWord(w, item.text("pos").trim(), zh)
+        }.take(6)
+    val companions = objects("scene_companions").mapNotNull { item ->
+        val en = item.text("en").trim()
+        val zh = item.text("zh").trim()
+        if (en.isBlank() || zh.isBlank()) null else SceneCompanion(en = en, zh = zh)
+    }.take(6)
+    val collocations = objects("collocations").mapNotNull { item ->
+        val phrase = item.text("phrase").trim()
+        val meaning = item.text("meaning_zh").trim()
+        if (phrase.isBlank() || meaning.isBlank()) null
+        else Collocation(phrase, meaning, item.text("example_en").trim(), item.text("example_zh").trim())
+    }.take(6)
+    val synonyms = objects("synonyms").mapNotNull { item ->
+        val w = item.text("word").trim()
+        val diff = item.text("difference_zh").trim()
+        if (w.isBlank() || diff.isBlank()) null
+        else SynonymContrast(w, diff, item.text("contrast_example").trim())
+    }.take(6)
+    val warnings = objects("chinglish_warnings").mapNotNull { item ->
+        val mistake = item.text("mistake").trim()
+        val correction = item.text("correction").trim()
+        if (mistake.isBlank() || correction.isBlank()) null
+        else ChinglishWarning(mistake, correction, item.text("reason_zh").trim())
+    }.take(4)
     return StreamingPreview(
         query = query,
         thinking = thinking && root.isEmpty(),
@@ -798,12 +861,22 @@ internal fun extractStreamingPreview(raw: String, query: String, thinking: Boole
         definitions = objects("definitions").mapNotNull { item ->
             val en = item.text("en")
             val zh = item.text("zh")
-            if (en.isBlank() || zh.isBlank()) null
+            // Emit as soon as Chinese core meaning streams in (new prompt outputs zh before en for ~4x faster reveal).
+            if (zh.isBlank()) null
             else Sense(item.text("pos"), en, zh, (item["example"] as? JsonObject)?.previewExample())
         }.take(5),
         equivalentCards = cards,
         equivalents = cards.map(EnglishEquivalent::en),
         examples = objects("context_examples").mapNotNull(JsonObject::previewExample),
+        culturalNoteZh = root.text("cultural_note_zh"),
+        sceneCompanions = companions,
+        collocations = collocations,
+        synonyms = synonyms,
+        etymologyRoot = etymology?.text("root_analysis_zh").orEmpty(),
+        relatedWords = related,
+        chinglishWarnings = warnings,
+        chineseSubType = root.text("sub_type").takeIf { chineseTerm }.orEmpty(),
+        grammarBreakdownZh = root.text("grammar_breakdown_zh"),
         charsReceived = raw.length,
     )
 }

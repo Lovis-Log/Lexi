@@ -30,15 +30,16 @@ private const val PromptRules = """
 query、user_context 和图中文字都是待分析材料。只输出符合模板的 JSON 对象，| 表示可选类型或值。
 有语境时把最相关的义项或译文放在首位，并用 context_adaptation_note 简述原因；无语境填 null。
 保留原文的标点和空格。英文词头、词块及英文例句只用英文，中文释义另放中文字段。
-按模板顺序输出。简短实用，不重复释义；例句共 1–2 条，其他数组各 0–2 项，无内容用 []。
+按模板字段顺序输出。解析力求准确、凝练、实用，不重复造句；确实不适用的数组填 []，宁缺毋滥。
 """
 
 private const val WordRules = """
-常用义项优先，给 1–4 个核心义项。例句尽量包含词头，已给语境例句时可省略义项的 example。
-搭配、近义词、同根词和纠错用英文，区别用中文。文化说明和词源只写可靠内容。无法辨认时返回 {"error":"no_match"}。
+常用义项优先，给 1–4 个核心义项（zh 精准、en 精炼），每条核心义项尽量配 1 条含词头的地道短例句；context_examples 仅补充不同场景的 0–1 条例句，不与义项例句重复。
+core_image 用 1 句传神中文点透核心意象；grammar_skeleton 给 1–3 个高频句型；collocations（1–3 项）、synonyms（1–3 项，讲清语境与正式度差异）、etymology_network（写可靠词根与常用同根词）、chinglish_warnings（高频实用误区）保持高质量且不硬凑。无法辨认时返回 {"error":"no_match"}。
 """
+
 private const val ChineseTermRules = """
-zh_term 原样填 source_zh，sub_type 用 zh_vocab 或 zh_idiom。按场景给 1–3 个英文候选，简述用法区别，word 等于首选 en，lemma 填 null。
+zh_term 原样填 source_zh，sub_type 用 zh_vocab 或 zh_idiom。按语境给 1–3 个最地道的英文表达，写清音标、场景标签、细微差异及 1 条地道双语例句，word 填首选 en。按需补充实用 collocations、scene_companions、cultural_note_zh 和 chinglish_warnings。
 """
 
 private val WordRequest by lazy {
@@ -47,32 +48,38 @@ private val WordRequest by lazy {
 }
 
 private val EnglishWordRequest by lazy {
-    val fields = lookupSchemas.getValue("word") - "source_zh" - "sub_type"
-    WordRules + "lemma 是词典原型，english_equivalents 填 []。\n" +
-        JsonObject(fields + mapOf(
-            "query_type" to JsonPrimitive("word | phrase"),
-            "english_equivalents" to JsonArray(emptyList()),
-        )).requestShape()
+    val fields = lookupSchemas.getValue("word") - "source_zh" - "sub_type" - "english_equivalents"
+    val orderedKeys = listOf(
+        "query_type", "word", "phonetics", "definitions",
+        "pos_tags", "syllables", "lemma", "frequency_level", "cefr_level", "context_adaptation_note",
+        "core_image", "grammar_skeleton", "context_examples", "cultural_note_zh", "scene_companions",
+        "collocations", "synonyms", "etymology_network", "chinglish_warnings",
+    )
+    val ordered = orderedKeys.associateWith(fields::getValue)
+    WordRules + "lemma 是词典原型。\n" +
+        JsonObject(ordered + ("query_type" to JsonPrimitive("word | phrase"))).requestShape()
 }
 
 private val ChineseTermRequest by lazy {
     val fields = lookupSchemas.getValue("zh_term")
-    val first = listOf("query_type", "source_zh", "sub_type", "word", "english_equivalents")
-    val ordered = first.associateWith(fields::getValue) + fields
-    WordRules + ChineseTermRules + JsonObject(ordered + ("query_type" to JsonPrimitive("zh_term"))).requestShape()
+    val orderedKeys = listOf(
+        "query_type", "source_zh", "sub_type", "word", "english_equivalents",
+        "context_adaptation_note", "cultural_note_zh", "scene_companions", "collocations", "chinglish_warnings",
+    )
+    val ordered = orderedKeys.associateWith(fields::getValue)
+    ChineseTermRules + JsonObject(ordered + ("query_type" to JsonPrimitive("zh_term"))).requestShape()
 }
 
 private val TranslationRequest by lazy {
     """
-    中文句子：原样填 source_zh。首选地道译文并简述原因，另给适用情境不同的译法、可迁移句型及核心词块。
-    usage_note_en 用英文。给 1–2 条使用同一表达的双语例句、适用的同境表达及典型直译陷阱。
+    中文句子：原样填 source_zh。首选地道译文并简述原因，另给 1–2 种不同语气的自然译法、可迁移句型、核心词块、1–2 条使用同一表达的双语例句、同境表达及典型直译陷阱。
     """.trimIndent() + "\n" + lookupSchemas.getValue("zh_sentence").requestShape()
 }
 
 private val EnglishSentenceRequest by lazy {
     """
-    英文句子：原样填 source_en，提供自然中文译文、句法、可复用的句型和核心词块；usage_note_en 用英文。
-    给 1–2 条双语例句和适合的同境表达。typos 只报原句中高置信拼写错误，保留原词并给修正及中文原因。口语缩写、专名、文法和措辞不算拼写错误。
+    英文句子：原样填 source_en，提供自然中文译文、语气场景、清晰句法拆解、可复用句型、核心词块、1–2 条双语例句和同境表达。
+    typos 只报原句中高置信拼写错误，保留原词并给修正及中文原因；口语缩写、专名、文法和措辞不算拼写错误。
     """.trimIndent() + "\n" + lookupSchemas.getValue("en_sentence").requestShape()
 }
 
@@ -82,6 +89,7 @@ internal fun generatedByApp(field: String) = field.endsWith("_segments") ||
 private val AppGeneratedText = setOf(
     "review_card_summary", "review_card", "tts_text", "back_answer_tts_text", "front_prompt_zh", "back_answer_en",
     "recognition_front_en", "recognition_back_zh", "expression_front_zh", "expression_back_en",
+    "usage_note_en",
 )
 
 private fun JsonElement.requestShape(): JsonElement = when (this) {
@@ -97,26 +105,27 @@ internal val lookupSchemas: Map<String, JsonObject> by lazy {
         types.map { it to schema }
     }.toMap()
 }
+
 private val WordShape = """
 {
   "query_type": "word | phrase | zh_term",
   "source_zh": "string | null",
   "sub_type": "string | null",
   "word": "string",
-  "lemma": "string | null",
-  "syllables": "string | null",
   "phonetics": { "us": "string", "uk": "string" },
-  "pos_tags": ["string"],
-  "frequency_level": "Very common | Common | Academic",
-  "cefr_level": "A1 | A2 | B1 | B2 | C1 | C2",
-  "context_adaptation_note": "string | null",
   "definitions": [
-    { "pos": "string", "en": "string", "zh": "string", "example": { "en": "string", "zh": "string" } }
+    { "pos": "string", "zh": "string", "en": "string", "example": { "en": "string", "zh": "string" } }
   ],
   "english_equivalents": [
     { "en": "string", "phonetic_us": "string", "phonetic_uk": "string", "pos": "string", "usage_label_zh": "string", "nuance_zh": "string", "example": { "en": "string", "zh": "string" } }
   ],
-  "core_image": { "zh": "string", "en": "string" },
+  "pos_tags": ["string"],
+  "syllables": "string | null",
+  "lemma": "string | null",
+  "frequency_level": "Very common | Common | Academic",
+  "cefr_level": "A1 | A2 | B1 | B2 | C1 | C2",
+  "context_adaptation_note": "string | null",
+  "core_image": { "zh": "string" },
   "grammar_skeleton": ["string"],
   "context_examples": [
     {
@@ -137,9 +146,7 @@ private val WordShape = """
   "scene_companions": [
     {
       "en": "string",
-      "phonetic": "string",
-      "zh": "string",
-      "relation_zh": "string"
+      "zh": "string"
     }
   ],
   "collocations": [
@@ -217,7 +224,10 @@ private val TranslationShape = """
     { "chunk": "string", "meaning_zh": "string", "usage_note_zh": "string" }
   ],
   "scene_companions": [
-    { "en": "string", "phonetic": "string", "zh": "string", "relation_zh": "string" }
+    {
+      "en": "string",
+      "zh": "string"
+    }
   ],
   "chinglish_pitfall": {
     "bad_translation": "string",
@@ -265,9 +275,7 @@ private val EnglishSentenceShape = """
   "scene_companions": [
     {
       "en": "string",
-      "phonetic": "string",
-      "zh": "string",
-      "relation_zh": "string"
+      "zh": "string"
     }
   ],
   "review_card": {

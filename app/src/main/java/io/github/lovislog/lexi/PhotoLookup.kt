@@ -176,8 +176,16 @@ internal fun PhotoLookup(
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().navigationBarsPadding().padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = ::back, enabled = active && !preparing) { Text(tr("‹ 返回", "‹ Back")) }
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HeaderGlassPillButton(
+                    label = tr("‹ 返回", "‹ Back"),
+                    enabled = active && !preparing,
+                    onClick = ::back,
+                )
                 Text(tr("框选要查的文字", "Select text"), style = MaterialTheme.typography.titleLarge)
             }
 

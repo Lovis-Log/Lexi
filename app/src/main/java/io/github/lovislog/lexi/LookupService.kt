@@ -32,7 +32,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val DefaultBaseUrl = "https://api.deepseek.com"
-internal const val LookupSchemaVersion = 8
+internal const val LookupSchemaVersion = 9
 
 internal open class LookupFailure(
     message: String,
@@ -267,6 +267,8 @@ internal class LookupService(
                         options.copy(temperature = false)
                     options.streaming && streamingQuery != null && failure.rejects("stream") ->
                         options.copy(streaming = false)
+                    options.thinkingConfig && failure.rejects("thinking", "reasoning", "reasoning_effort") ->
+                        options.copy(thinkingConfig = false)
                     else -> throw failure
                 }
             }
@@ -503,7 +505,7 @@ internal class LookupService(
                     }
                     val now = System.nanoTime()
                     val previous = lastPreviewNanos
-                    if (previous == null || now - previous >= 75_000_000L) {
+                    if (previous == null || now - previous >= 45_000_000L) {
                         val preview = extractStreamingPreview(accumulated.toString(), query, thinking = false)
                         if (preview.hasContent) {
                             lastPreviewNanos = now
@@ -549,8 +551,8 @@ internal class LookupService(
             temperature = if (options.temperature && !thinking) 0.4 else null,
             max_tokens = tokens.takeUnless { options.completionTokens },
             max_completion_tokens = tokens.takeIf { options.completionTokens },
-            thinking = if (effort == ReasoningEffort.OFF) Format("disabled") else null,
-            reasoning_effort = effort.value.takeUnless { effort == ReasoningEffort.OFF },
+            thinking = if (options.thinkingConfig && effort == ReasoningEffort.OFF) Format("disabled") else null,
+            reasoning_effort = if (options.thinkingConfig) effort.value.takeUnless { effort == ReasoningEffort.OFF } else null,
             stream = true.takeIf { useStream },
         )
         val builder = authenticated(url, config, ProviderProtocol.OPENAI_COMPATIBLE)
@@ -680,7 +682,7 @@ internal class LookupService(
                 }
                 val now = System.nanoTime()
                 val previous = lastPreviewNanos
-                if (previous == null || now - previous >= 75_000_000L) {
+                if (previous == null || now - previous >= 45_000_000L) {
                     val preview = extractStreamingPreview(accumulated.toString(), query, thinking = false)
                     if (preview.hasContent) {
                         lastPreviewNanos = now

@@ -149,11 +149,10 @@ internal fun ReviewPage(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("待复习 ${due.size}", "Due ${due.size}"), style = MaterialTheme.typography.titleMedium)
-                FilledTonalButton(
+                GlassSecondaryPillButton(
+                    label = tr("查看全部", "View all"),
                     onClick = { showDue = true },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 11.dp),
-                ) { Text(tr("查看全部", "View all")) }
+                )
             }
             Text(tr("今日已复习 $reviewed 张", "Reviewed today: $reviewed"),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -605,14 +604,17 @@ internal fun LibraryPage(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (isManaging) {
-                                    TextButton(
+                                    HeaderGlassPillButton(
+                                        label = if (allVisibleSelected) tr("取消全选", "Clear") else tr("全选", "All"),
+                                        backdropLayer = listLayer,
+                                        backdropOrigin = { listOrigin.value },
+                                        tint = colors.onSurface,
+                                        enabled = visibleIds.isNotEmpty() && !working,
                                         onClick = {
                                             val ids = if (allVisibleSelected) selection - visibleIds else selection + visibleIds
                                             selectedIds = ArrayList(ids)
                                         },
-                                        enabled = visibleIds.isNotEmpty() && !working,
-                                        contentPadding = PaddingValues(horizontal = 8.dp),
-                                    ) { Text(if (allVisibleSelected) tr("取消全选", "Clear") else tr("全选", "All")) }
+                                    )
                                     HeaderGlassPillButton(
                                         label = tr("完成", "Done"),
                                         backdropLayer = listLayer,
@@ -713,13 +715,11 @@ internal fun LibraryPage(
                             }
                         }
                         if (olderSelection.isNotEmpty()) {
-                            OutlinedButton(
+                            GlassSecondaryPillButton(
+                                label = tr("更新所选旧解析 (${olderSelection.size})", "Update older (${olderSelection.size})"),
                                 enabled = !working,
-                                shape = CircleShape,
                                 onClick = { onRefresh(olderSelection.map(SavedCard::id)) },
-                            ) {
-                                Text(tr("更新所选旧解析 (${olderSelection.size})", "Update older (${olderSelection.size})"))
-                            }
+                            )
                         }
                     }
                 }
@@ -763,80 +763,48 @@ internal fun LibraryPage(
                 if (reviewEnabled) {
                     LiquidGlassBackdrop(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(24.dp),
-                        cornerRadius = 24.dp,
-                        variant = GlassVariant.CHROME,
-                        useSceneBackdrop = false,
-                        customBackdrop = listLayer,
-                        customBackdropOrigin = { listOrigin.value },
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            FilledTonalButton(
-                                onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
-                                modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { !it.archived },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                            ) { Text(tr("暂停", "Pause")) }
-                            FilledTonalButton(
-                                onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
-                                modifier = Modifier.weight(1f), enabled = !working && selectedCards.any { it.archived },
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 4.dp),
-                            ) { Text(tr("恢复", "Resume")) }
-                            FilledTonalButton(
-                                onClick = { confirmDelete = true },
-                                modifier = Modifier.width(56.dp).height(42.dp)
-                                    .semantics { contentDescription = deleteLabel },
-                                enabled = deleteEnabled,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                                contentPadding = PaddingValues(0.dp),
-                            ) {
-                                TrashMark(
-                                    color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    LiquidGlassBackdrop(
                         shape = CircleShape,
                         cornerRadius = 40.dp,
                         variant = GlassVariant.CHROME,
                         useSceneBackdrop = false,
                         customBackdrop = listLayer,
                         customBackdropOrigin = { listOrigin.value },
+                        elevation = 5.dp,
                     ) {
-                        Box(Modifier.padding(6.dp)) {
-                            FilledTonalButton(
-                                onClick = { confirmDelete = true },
-                                modifier = Modifier.width(64.dp).height(44.dp)
-                                    .semantics { contentDescription = deleteLabel },
+                        Row(
+                            Modifier.fillMaxWidth().padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GlassBarActionButton(
+                                label = tr("暂停", "Pause"),
+                                modifier = Modifier.weight(1f),
+                                enabled = !working && selectedCards.any { !it.archived },
+                                onClick = { onPause(selectedCards.map { it.id }, true); selectedIds = arrayListOf() },
+                            )
+                            GlassBarActionButton(
+                                label = tr("恢复", "Resume"),
+                                modifier = Modifier.weight(1f),
+                                enabled = !working && selectedCards.any { it.archived },
+                                onClick = { onPause(selectedCards.map { it.id }, false); selectedIds = arrayListOf() },
+                            )
+                            GlassDangerIconPill(
+                                label = deleteLabel,
                                 enabled = deleteEnabled,
-                                shape = CircleShape,
-                                colors = ButtonDefaults.filledTonalButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                ),
-                                contentPadding = PaddingValues(0.dp),
-                            ) {
-                                TrashMark(
-                                    color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
-                                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                                onClick = { confirmDelete = true },
+                                modifier = Modifier.semantics { contentDescription = deleteLabel },
+                            )
                         }
                     }
+                } else {
+                    GlassDangerIconPill(
+                        label = deleteLabel,
+                        enabled = deleteEnabled,
+                        onClick = { confirmDelete = true },
+                        modifier = Modifier.semantics { contentDescription = deleteLabel },
+                        standaloneBackdrop = listLayer,
+                        standaloneOrigin = { listOrigin.value },
+                    )
                 }
             }
         }

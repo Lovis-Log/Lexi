@@ -63,45 +63,110 @@ internal data class BackdropState(
 internal val LocalBackdrop = staticCompositionLocalOf { BackdropState() }
 internal val LocalDockBottomInset = staticCompositionLocalOf { 0.dp }
 
-// Liquid Glass AGSL shader with curved edge refraction, subtle chromatic dispersion at the lens rim,
-// directional Fresnel caustic highlight, and perceptual vibrancy boost.
-private const val LiquidGlassAgsl = """
+// Apple iOS 26–grade Liquid Glass AGSL surface shader:
+// - Analytical C1-continuous SDF gradient on BOTH straight edges and rounded corners (never zero on flats).
+// - Adaptive thin bevel scaled to surface geometry so compact 40dp pills/circles stay sleek and distortion-free.
+// - Crisp hairline specular rim & dark-mode-aware optical absorption (no chunky foggy white inner halo).
+private const val LiquidGlassSurfaceAgsl = """
 uniform shader content;
 uniform float2 extent;
 uniform float radius;
 uniform float bevel;
+uniform float isDark;
 
 half4 main(float2 xy) {
     float2 p = xy - extent;
-    float2 q = abs(p) - extent + radius;
-    float2 v = max(q, 0.0);
-    float len = length(v);
-    float depth = radius - (len + min(max(q.x, q.y), 0.0));
+    float2 b = max(extent - radius, 0.0);
+    float2 q = abs(p) - b;
+    float2 outside = max(q, 0.0);
+    float outLen = length(outside);
+    float sdf = outLen + min(max(q.x, q.y), 0.0) - radius;
+    float depth = max(-sdf, 0.0);
+    float2 gradAbs = (outLen > 0.0001)
+        ? (outside / outLen)
+        : ((q.x > q.y) ? float2(1.0, 0.0) : float2(0.0, 1.0));
+    float2 n = sign(p) * gradAbs;
+
     float rim = 1.0 - smoothstep(0.0, bevel, depth);
-    float2 n = sign(p) * v / max(len, 0.001);
-    float refractMag = bevel * 1.55 * rim * rim;
-    float2 uvBase = xy - n * refractMag;
-    float dispersion = bevel * 0.16 * rim * rim;
-    half r = content.eval(uvBase - n * dispersion).r;
-    half g = content.eval(uvBase).g;
-    half b = content.eval(uvBase + n * dispersion).b;
-    half3 rgb = half3(r, g, b);
+    float2 refractDir = float2(n.x * 0.85, n.y * 0.30);
+    float refractMag = bevel * 0.32 * rim * rim;
+    float2 boundsMax = max(extent * 2.0 - float2(0.5), float2(0.5));
+    float2 uvBase = clamp(xy - refractDir * refractMag, float2(0.5), boundsMax);
+    half3 rgb = content.eval(uvBase).rgb;
+
     half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
-    rgb = mix(half3(luma), rgb, 1.28);
-    float light = dot(n, float2(-0.52, -0.854));
-    float specular = max(light, -0.52 * light) * rim * rim;
-    float fresnel = pow(rim, 2.2) * 0.14;
-    rgb += half3(specular * 0.40 + fresnel - rim * 0.04);
+    rgb = mix(half3(luma), rgb, mix(1.16, 1.10, isDark));
+
+    float light = dot(n, float2(-0.56, -0.828));
+    float edgeLine = 1.0 - smoothstep(0.0, max(bevel * 0.22, 1.6), depth);
+    float specDirectional = max(light, 0.0) * 0.78 + 0.14;
+    float darkScale = mix(1.0, 0.32, isDark);
+    float highlight = (specDirectional * edgeLine * 0.20 + pow(rim, 3.2) * 0.03) * darkScale;
+    float edgeShadow = rim * (1.0 - edgeLine) * mix(0.02, 0.035, isDark);
+    rgb += half3(highlight - edgeShadow);
+    return half4(clamp(rgb, 0.0, 1.0), 1.0);
+}
+"""
+
+// Interactive crystal Liquid Glass droplet lens shader (for sliding/held LiquidSelector lens):
+// - Slight optical dome magnification at the interior when lifted/gliding.
+// - Vivid curved glass edge refraction with subtle RGB chromatic prism dispersion along the lip.
+// - Razor-thin diagonal specular rim matching iOS 26 Liquid Glass tab bar droplets.
+internal const val LiquidDropletLensAgsl = """
+uniform shader content;
+uniform float2 extent;
+uniform float radius;
+uniform float bevel;
+uniform float motion;
+uniform float isDark;
+
+half4 main(float2 xy) {
+    float2 p = xy - extent;
+    float2 b = max(extent - radius, 0.0);
+    float2 q = abs(p) - b;
+    float2 outside = max(q, 0.0);
+    float outLen = length(outside);
+    float sdf = outLen + min(max(q.x, q.y), 0.0) - radius;
+    float depth = max(-sdf, 0.0);
+    float2 gradAbs = (outLen > 0.0001)
+        ? (outside / outLen)
+        : ((q.x > q.y) ? float2(1.0, 0.0) : float2(0.0, 1.0));
+    float2 n = sign(p) * gradAbs;
+
+    float rim = 1.0 - smoothstep(0.0, bevel, depth);
+    float rimPow = pow(rim, 2.4);
+    float2 domeUv = extent + p * (1.0 - 0.035 * motion * (1.0 - rim * 0.4));
+    // Keep horizontal curved caps gently refractive while suppressing vertical inward pull
+    // so text strokes never reflect or duplicate along the top and bottom rims.
+    float2 refractDir = float2(n.x * 0.90, n.y * 0.14);
+    float refractMag = bevel * 0.24 * rimPow * motion;
+    float2 boundsMax = max(extent * 2.0 - float2(0.5), float2(0.5));
+    float2 uvBase = clamp(domeUv - refractDir * refractMag, float2(0.5), boundsMax);
+    half3 rgb = content.eval(uvBase).rgb;
+
+    half luma = dot(rgb, half3(0.2126, 0.7152, 0.0722));
+    rgb = mix(half3(luma), rgb, 1.0 + 0.08 * motion);
+
+    float edgeLine = 1.0 - smoothstep(0.0, max(bevel * 0.15, 1.8), depth);
+    float crystalLift = mix(0.02, 0.025, isDark) * motion;
+    rgb += half3(edgeLine * mix(0.18, 0.20, isDark) * motion + crystalLift);
     return half4(clamp(rgb, 0.0, 1.0), 1.0);
 }
 """
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun opticalEffect(blur: AndroidRenderEffect, size: IntSize, radius: Float, bevel: Float): RenderEffect {
-    val shader = RuntimeShader(LiquidGlassAgsl).apply {
+private fun opticalEffect(
+    blur: AndroidRenderEffect,
+    size: IntSize,
+    radius: Float,
+    bevel: Float,
+    isDark: Boolean,
+): RenderEffect {
+    val shader = RuntimeShader(LiquidGlassSurfaceAgsl).apply {
         setFloatUniform("extent", size.width / 2f, size.height / 2f)
         setFloatUniform("radius", minOf(radius, minOf(size.width, size.height) / 2f))
         setFloatUniform("bevel", bevel)
+        setFloatUniform("isDark", if (isDark) 1f else 0f)
     }
     val lens = AndroidRenderEffect.createRuntimeShaderEffect(shader, "content")
     return AndroidRenderEffect.createChainEffect(lens, blur).asComposeRenderEffect()
@@ -116,10 +181,11 @@ internal fun LiquidGlassBackdrop(
     useSceneBackdrop: Boolean = variant != GlassVariant.CARD,
     customBackdrop: GraphicsLayer? = null,
     customBackdropOrigin: (() -> Offset)? = null,
+    tintOverlay: Color? = null,
     elevation: Dp = when (variant) {
         GlassVariant.CARD -> 0.dp
-        GlassVariant.CHROME -> if (useSceneBackdrop || customBackdrop != null) 10.dp else 4.dp
-        GlassVariant.SHEET -> 16.dp
+        GlassVariant.CHROME -> if (useSceneBackdrop || customBackdrop != null) 6.dp else 3.dp
+        GlassVariant.SHEET -> 14.dp
     },
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -131,15 +197,17 @@ internal fun LiquidGlassBackdrop(
         useSceneBackdrop -> backdrop.scene
         else -> backdrop.ambient
     }
-    val fill = when (variant) {
-        GlassVariant.CARD -> glass.cardFillTop
-        GlassVariant.CHROME -> when {
-            customBackdrop != null -> glass.chrome.copy(alpha = if (glass.isDark) 0.62f else 0.66f)
+    val fill = when {
+        tintOverlay != null -> tintOverlay
+        variant == GlassVariant.CARD -> glass.cardFillTop
+        variant == GlassVariant.CHROME -> when {
+            customBackdrop != null -> glass.chrome.copy(alpha = if (glass.isDark) 0.44f else 0.50f)
             source != null -> glass.chrome
-            else -> glass.chrome.copy(alpha = 0.96f)
+            else -> glass.chrome.copy(alpha = 0.94f)
         }
-        GlassVariant.SHEET -> if (source != null) glass.sheet else glass.sheet.copy(alpha = 0.98f)
+        else -> if (source != null) glass.sheet else glass.sheet.copy(alpha = 0.98f)
     }
+    val rimWidth = if (glass.isDark) 0.55.dp else 0.65.dp
     val surface = if (variant == GlassVariant.CARD) {
         modifier
             .clip(shape)
@@ -148,15 +216,25 @@ internal fun LiquidGlassBackdrop(
         val edge = remember(glass) {
             Brush.linearGradient(
                 0f to glass.rimTopLeft,
-                0.24f to glass.rimMiddle,
-                0.70f to glass.rimMiddle,
+                0.28f to glass.rimMiddle,
+                0.72f to glass.rimMiddle,
                 1f to glass.rimBottomRight,
             )
         }
+        val effectiveElevation = if (glass.isDark) elevation * 0.65f else elevation
         modifier
-            .shadow(elevation, shape, clip = false, ambientColor = glass.shadow, spotColor = glass.shadow)
+            .shadow(effectiveElevation, shape, clip = false, ambientColor = glass.shadow, spotColor = glass.shadow)
             .clip(shape)
-            .border(0.9.dp, edge, shape)
+            .border(rimWidth, edge, shape)
+    }
+    val topSheen = remember(glass, variant) {
+        if (variant == GlassVariant.CHROME) {
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (glass.isDark) 0.06f else 0.24f),
+                0.42f to Color.Transparent,
+                1f to Color.Black.copy(alpha = if (glass.isDark) 0.08f else 0.02f),
+            )
+        } else null
     }
     Box(surface) {
         if (source != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -165,11 +243,15 @@ internal fun LiquidGlassBackdrop(
                 cornerRadius = cornerRadius,
                 variant = variant,
                 highBlur = useSceneBackdrop || customBackdrop != null,
+                isDark = glass.isDark,
                 sourceOrigin = customBackdropOrigin,
                 ambientFallback = if (customBackdrop != null) backdrop.ambient else null,
             )
         }
         Box(Modifier.matchParentSize().background(fill))
+        if (topSheen != null) {
+            Box(Modifier.matchParentSize().background(topSheen))
+        }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             content()
         }
@@ -183,21 +265,24 @@ private fun BoxScope.BlurredBackdrop(
     cornerRadius: Dp,
     variant: GlassVariant,
     highBlur: Boolean,
+    isDark: Boolean,
     sourceOrigin: (() -> Offset)? = null,
     ambientFallback: GraphicsLayer? = null,
 ) {
     val density = LocalDensity.current
     val radius = with(density) { cornerRadius.toPx() }
-    val bevel = with(density) { 8.5.dp.toPx() }
-    val blur = with(density) { (if (highBlur) 16.dp else 6.dp).toPx() }
+    val maxBevel = with(density) { 5.5.dp.toPx() }
+    val blur = with(density) { (if (highBlur) 19.dp else 8.dp).toPx() }
     val optical = variant == GlassVariant.CHROME && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var bounds by remember { mutableStateOf(IntSize.Zero) }
     // Read position strictly inside drawWithContent so moving chrome invalidates draw only, never recomposes.
     val position = remember { mutableStateOf(Offset.Zero) }
-    val effect = remember(blur, bounds, radius, bevel, optical) {
+    val effect = remember(blur, bounds, radius, maxBevel, optical, isDark) {
         val frost = AndroidRenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-        if (optical && bounds != IntSize.Zero) {
-            opticalEffect(frost, bounds, radius, bevel)
+        if (optical && bounds.width > 0 && bounds.height > 0) {
+            val minDim = minOf(bounds.width, bounds.height).toFloat()
+            val adaptiveBevel = minOf(minDim * 0.20f, maxBevel).coerceAtLeast(2.5f)
+            opticalEffect(frost, bounds, radius, adaptiveBevel, isDark)
         } else frost.asComposeRenderEffect()
     }
     Box(
@@ -419,6 +504,7 @@ internal fun BottomEdgeFadeOverlay(
 internal fun Modifier.liquidPress(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.955f,
+    isotropic: Boolean = true,
 ): Modifier = composed {
     val pressed by interactionSource.collectIsPressedAsState()
     val pressure by animateFloatAsState(
@@ -431,7 +517,7 @@ internal fun Modifier.liquidPress(
     )
     graphicsLayer {
         val compression = (1f - pressedScale) * pressure
-        scaleX = 1f - compression * 0.82f
+        scaleX = 1f - compression * (if (isotropic) 1f else 0.88f)
         scaleY = 1f - compression
     }
 }

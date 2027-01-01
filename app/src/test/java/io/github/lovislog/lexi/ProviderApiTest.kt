@@ -558,6 +558,45 @@ class ProviderApiTest {
     }
 
     @Test
+    fun chineseTermDecodesCleanlyWithoutRedundantDefinitionsAndPreservesRichNotes() {
+        val input = LookupInput("心照不宣")
+        val result = savedRoundTrip(LookupResult(input, input.decodeAnalysis(
+            """{
+                "query_type":"zh_term","source_zh":"心照不宣","sub_type":"zh_idiom","word":"tacit",
+                "english_equivalents":[
+                    {"en":"tacit","phonetic_us":"/ˈtæs.ɪt/","phonetic_uk":"/ˈtæs.ɪt/","pos":"adj.","usage_label_zh":"正式/书面","nuance_zh":"强调未说出口的默契或默许","example":{"en":"They had a tacit agreement.","zh":"两人心照不宣。"}},
+                    {"en":"unspoken understanding","pos":"n.","usage_label_zh":"自然口语","nuance_zh":"强调彼此无需言明的默契"}
+                ],
+                "scene_companions":[{"en":"on the same wavelength","zh":"心有灵犀"}],
+                "collocations":[{"phrase":"tacit agreement","meaning_zh":"默契","example_en":"There was a tacit agreement between them.","example_zh":"他们之间达成了默契。"}],
+                "chinglish_warnings":[{"mistake":"heart shine not declare","correction":"tacit understanding","reason_zh":"切忌逐字直译成语。"}]
+            }""",
+        )))
+        assertEquals(LibrarySubType.ZH_IDIOM, result.subType)
+        assertEquals("tacit", result.explanation.answerEn)
+        assertEquals(2, result.englishEquivalents.size)
+        assertEquals("on the same wavelength", result.explanation.sceneCompanions.single().en)
+        assertEquals("tacit agreement", result.explanation.wordAnalysis?.collocations?.single()?.phrase)
+        assertEquals("心照不宣", result.reviewFaces(true).front.title)
+        assertEquals("tacit", result.reviewFaces(true).back.title)
+        assertTrue(result.explanation.isValid())
+    }
+
+    @Test
+    fun relayThinkingParametersFallBackCleanlyWhenRejected() = runBlocking {
+        val server = ProviderFixture(
+            400 to """{"error":{"param":"thinking","message":"thinking parameter is unsupported"}}""",
+            200 to reply(Apple),
+        )
+        val cfg = ProviderConfig("https://relay.example.com/v1", "gemini-2.5-flash", Key, ReasoningEffort.OFF)
+        val explanation = server.service.explain(LookupInput("apple"), cfg)
+        assertEquals(2, server.requests.size)
+        assertTrue(server.requests[0].body.contains("\"thinking\":{\"type\":\"disabled\"}"))
+        assertFalse(server.requests[1].body.contains("\"thinking\""))
+        assertEquals("apple", explanation.answerEn)
+    }
+
+    @Test
     fun geminiErrorRedactsAIzaApiKey() = runBlocking {
         val server = ProviderFixture(400 to """{"error":{"code":400,"message":"API key not valid: $GeminiKey","status":"INVALID_ARGUMENT"}}""")
         val cfg = ProviderConfig("https://generativelanguage.googleapis.com", "gemini-2.5-flash", GeminiKey)

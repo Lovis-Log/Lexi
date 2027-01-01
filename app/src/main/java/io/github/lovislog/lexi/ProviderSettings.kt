@@ -33,7 +33,9 @@ internal enum class ReasoningEffort(val value: String?) {
     DEFAULT(null), OFF("none"), MINIMAL("minimal"), LOW("low"), MEDIUM("medium"), HIGH("high"), MAX("max"),
 }
 
-private val openAiReasoningModel = Regex("""gpt-5(?:-mini|-nano)?(?:-\d{4}-\d{2}-\d{2})?""")
+private val openAiReasoningModel = Regex("""(?:gpt-5(?:-mini|-nano)?|o[34](?:-mini)?)(?:-\d{4}-\d{2}-\d{2})?""", RegexOption.IGNORE_CASE)
+private val deepSeekOfficialReasoningModel = Regex("""deepseek-(?:flash|v4-pro|reasoner|r1)(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
+private val relayThinkingModel = Regex("""(?:.*/)?(?:gemini-2\.5-flash|gemini-3|qwen3|deepseek-reasoner|deepseek-r1)(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
 private val gemini25FlashModel = Regex("""(?:models/)?gemini-2\.5-flash(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
 private val gemini25ProModel = Regex("""(?:models/)?gemini-2\.5-pro(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
 private val gemini3Model = Regex("""(?:models/)?gemini-3(?:\.\d+)?(?:[-a-z0-9.]*)?""", RegexOption.IGNORE_CASE)
@@ -43,22 +45,26 @@ internal fun isGemini3Model(model: String): Boolean = gemini3Model.matches(model
 internal fun reasoningOptions(base: String, model: String): List<ReasoningEffort> {
     val host = providerRoot(base)?.host?.lowercase()
     val protocol = providerProtocol(base)
+    val cleanModel = model.trim()
     return when {
-        host == "api.deepseek.com" -> if (model in setOf("deepseek-flash", "deepseek-v4-pro")) {
+        host == "api.deepseek.com" -> if (deepSeekOfficialReasoningModel.matches(cleanModel)) {
             listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.HIGH, ReasoningEffort.MAX)
         } else emptyList()
-        host == "api.openai.com" -> if (openAiReasoningModel.matches(model)) {
+        host == "api.openai.com" -> if (openAiReasoningModel.matches(cleanModel)) {
             listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
         } else emptyList()
         host == "generativelanguage.googleapis.com" || protocol == ProviderProtocol.GEMINI_NATIVE -> when {
-            gemini25FlashModel.matches(model) ->
+            gemini25FlashModel.matches(cleanModel) ->
                 listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-            gemini25ProModel.matches(model) ->
+            gemini25ProModel.matches(cleanModel) ->
                 listOf(ReasoningEffort.DEFAULT, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
-            gemini3Model.matches(model) ->
+            gemini3Model.matches(cleanModel) ->
                 listOf(ReasoningEffort.DEFAULT, ReasoningEffort.MINIMAL, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
             else -> emptyList()
         }
+        // Also let users on custom OpenAI-compatible relays disable hidden thinking on known reasoning models.
+        relayThinkingModel.matches(cleanModel) ->
+            listOf(ReasoningEffort.DEFAULT, ReasoningEffort.OFF, ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH)
         else -> emptyList()
     }
 }

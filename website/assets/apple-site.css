@@ -24,8 +24,10 @@
 body, h1, h2, h3, p { margin: 0 }
 h1,h2,h3,b,strong { font-weight: 600 }
 h1,h2,h3 { line-height: 1.14; letter-spacing: -.04em; text-wrap: balance }
-h1,h2,.intro p,.privacy > div > div > p { white-space: pre-line }
+h1,h2,.intro p,.pair p,.privacy p { white-space: pre-line }
+h1,h2 { line-height: 1.06 }
 :lang(zh-CN):is(h1,h2,h3) { letter-spacing: -.012em; line-height: 1.23 }
+:lang(zh-CN):is(h1,h2) { line-height: 1.18 }
 svg { width: 1em; height: 1em; stroke: currentColor; stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; flex: none }
 .symbols,[hidden] { display: none !important }
 button,input,textarea { color: inherit; font: inherit; border: 0; background: transparent; padding: 0; min-width: 0 }
@@ -72,17 +74,29 @@ header {
 .link { color: var(--blue); gap: .3em }
 .actions { display: flex; align-items: center; gap: 30px; margin-top: 36px }
 .wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: max(720px,100svh); padding-block: 86px }
-h2 { font-size: clamp(42px,4.5vw,66px) }
-.wrap > p,.intro p,.privacy .wrap > div > p { color: var(--secondary); font-size: clamp(18px,1.55vw,22px); margin-top: 22px; line-height: 1.6; letter-spacing: -.018em }
-.hero .wrap,.privacy .wrap { display: grid; grid-template-columns: 50% 50%; text-align: left }
-.hero .wrap { min-height: calc(100svh - var(--bar)); padding-block: clamp(24px,calc(50svh - 365px),44px) }
+h2 { font-size: clamp(44px,4.8vw,68px) }
+h2:lang(en) { font-size: clamp(42px,4.5vw,64px) }
+.wrap > p,.intro p,.depth p,.pair p,.privacy .wrap > div > p {
+  color: var(--secondary); font-size: clamp(17px,1.4vw,19px); margin-top: 26px;
+  line-height: 1.6; letter-spacing: -.015em; text-wrap: balance;
+}
+.hero .wrap,.depth .wrap,.privacy .wrap { display: grid; text-align: left }
+.hero .wrap { grid-template-columns: 54% 46%; min-height: calc(100svh - var(--bar)); padding-block: 24px }
 .intro { container-type: inline-size; width: 100%; margin-bottom: 24px }
-/* Size both lines against the copy column, including where it becomes full width. */
-h1:lang(zh-CN) { font-size: min(12.25cqw,66px); line-height: 1.2; margin-left: -.04em }
-h1:lang(en) { font-size: min(9.15cqw,50px); line-height: 1.1 }
-.intro p { text-wrap: balance; margin-top: 26px; max-width: 23em; font-size: clamp(17px,1.45vw,21px) }
-.intro p:lang(en) { max-width: 23em; line-height: 1.48 }
-.stage { display: grid; justify-items: center; gap: 25px; scroll-margin-top: 15px }
+/* Leave room for the longest line in each language as the column narrows. */
+h1:lang(zh-CN) { font-size: min(12.25cqw,68px); margin-left: -.04em }
+h1:lang(en) { font-size: min(10.8cqw,60px) }
+.hero-qr {
+  display: flex; gap: 16px; margin-top: 28px; text-align: left;
+  color: var(--secondary); font-size: 14px; cursor: zoom-in;
+}
+/* Keep the 45-module SVG at two pixels per module, including its quiet zone. */
+.hero-qr img {
+  flex: none; outline: 1px solid var(--line); outline-offset: -2px;
+  border-radius: 14px; background: white; box-shadow: 0 2px 8px #0000000a;
+}
+.stage { display: grid; justify-items: center; gap: 14px; scroll-margin-top: 15px }
+#demo-cue { font-size: 13px; color: var(--secondary) }
 .device {
   --rim: clamp(8px,.79vw,11px);
   position: relative;
@@ -382,18 +396,18 @@ mark { background: transparent; color: var(--blue); border: 1px solid; padding: 
 .analysis .disclosure { min-height: 14cqw; font-size: 4.2cqw }
 
 /* Editorial spreads */
-.wrap > p { max-width: 36em; text-wrap: balance }
+.wrap > p { max-width: 36em }
 .depth { background: var(--paper) }
-.depth .wrap { display: grid; grid-template-columns: 46% 44%; gap: 10%; min-height: max(620px,82svh); text-align: left }
-.depth h2 { font-size: clamp(38px,3.8vw,55px) }
-.depth p,.pair p { color: var(--secondary); font-size: clamp(17px,1.36vw,20px); margin-top: 1em; line-height: 1.65; text-wrap: balance }
+.depth .wrap,.privacy .wrap { grid-template-columns: 53% 42%; gap: 5% }
+.depth .wrap { min-height: max(620px,82svh) }
+.depth .wrap > div:first-child,.privacy .wrap > div:first-child { width: 100%; container-type: inline-size }
+.depth h2 { font-size: min(11cqw,62px) }
 .usage { font-size: clamp(32px,3.75vw,54px); letter-spacing: -.04em; line-height: 1.2 }
 .usage strong { color: var(--blue) }
 .usage > div + div { border-top: 1px solid var(--line); margin-top: .68em; padding-top: .68em }
-.usage p { margin-top: .6em; letter-spacing: 0 }
+.usage p { margin-top: .7em; font-size: 18px; letter-spacing: 0 }
 
-.stream h2 { font-size: clamp(40px,4vw,64px) }
-.parallel { margin: 68px auto 28px; display: grid; grid-template-columns: 1fr 1fr; width: min(940px,100%); text-align: left }
+.parallel { margin: 76px auto 28px; display: grid; grid-template-columns: 1fr 1fr; width: min(940px,100%); text-align: left }
 .parallel article { padding-block: 20px; padding-left: 13% }
 .parallel article + article { border-left: 1px solid var(--line); padding-left: 20% }
 .parallel h3 { font-size: clamp(40px,4.35vw,64px); letter-spacing: -.04em; line-height: 1.15 }
@@ -418,10 +432,10 @@ mark { background: transparent; color: var(--blue); border: 1px solid; padding: 
   .parallel.playing article :is(div,p) { animation-play-state: running }
 }
 .features { background: var(--paper) }
-.pair { margin-top: 64px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; width: 100% }
+.pair { margin-top: 72px; display: grid; grid-template-columns: 1fr 1fr; gap: 24px; width: 100% }
 .pair article { display: flex; flex-direction: column; align-items: center; background: white; padding: 50px 28px 65px; border-radius: 32px }
 .pair h3 { font-size: clamp(23px,2vw,30px) }
-.pair p { font-size: 16px; max-width: 24em; margin-bottom: 12px; flex: 1; text-wrap: balance }
+.pair p { font-size: 17px; margin-block: 16px 20px; flex: 1 }
 .preview,.deck .flash { width: min(100%,350px); height: 229px; margin-top: 20px }
 .preview { text-align: left }
 .typed,.matches,.deck .face { background: var(--paper); border-radius: 24px; border: 1px solid #00000008 }
@@ -450,13 +464,13 @@ mark { background: transparent; color: var(--blue); border: 1px solid; padding: 
 }
 .flash[aria-pressed="true"] .face { transform: rotateY(180deg) }
 .flash[aria-pressed="true"] .reverse { transform: rotateY(0) }
-.privacy .wrap { min-height: max(640px,86svh); grid-template-columns: 50% 45%; gap: 5%; align-items: start; align-content: start; padding-block: clamp(96px,19svh,200px); overflow-anchor: none }
-.privacy h2 { font-size: clamp(38px,3.7vw,54px); max-width: 9.6em }
-.privacy .wrap > div > p { max-width: 23em; font-size: clamp(17px,1.45vw,21px); text-wrap: balance }
+.privacy .wrap { min-height: max(640px,86svh); align-items: start; align-content: start; padding-block: clamp(96px,19svh,200px); overflow-anchor: none }
+.privacy h2 { font-size: min(12cqw,66px) }
+.privacy h2:lang(en) { font-size: min(10cqw,58px) }
 .details { border-top: 1px solid var(--line) }
 .details .panel { border-bottom: 1px solid var(--line) }
 .details .disclosure { padding: 26px 7px 26px 0; font-size: clamp(19px,1.6vw,23px); letter-spacing: -.02em }
-.details p { color: var(--secondary); padding: 0 0 16px; line-height: 1.7; text-wrap: pretty }
+.details p { color: var(--secondary); padding-bottom: 20px; line-height: 1.6; text-wrap: pretty }
 .details .link { margin-bottom: 18px }
 .download .wrap { min-height: max(540px,calc(100svh - 94px - var(--bar))) }
 .download h2 { font-size: clamp(46px,5.4vw,80px); margin-top: 20px; letter-spacing: -.04em }
@@ -474,7 +488,7 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
 @media (prefers-reduced-motion: no-preference) {
   [data-enter] .intro > * { animation: focus .76s var(--ease) backwards }
   [data-enter] .intro p { animation-delay: .08s }
-  [data-enter] .actions { animation-delay: .16s }
+  [data-enter] .actions,[data-enter] .hero-qr { animation-delay: .16s }
   [data-enter] .stage { animation: settle .94s .09s var(--ease) backwards }
   .reveal { opacity: 0; transform: translateY(16px); transition: opacity .72s var(--ease), transform .72s var(--ease) }
   .reveal:nth-child(2) { transition-delay: .09s }
@@ -484,7 +498,7 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
   .entry [aria-pressed="true"] svg { animation: settle .35s var(--spring) backwards }
 }
 @media (hover: hover) {
-  a:hover:not(.primary),.samples button:hover,#language:hover,.details .disclosure:hover { color: var(--blue) }
+  a:hover:not(.primary),.hero-qr:hover,.samples button:hover,#language:hover,.details .disclosure:hover { color: var(--blue) }
   .primary:hover,.link:hover,.deck .flash:hover,.orb:hover { transform: translateY(-2px) }
   .primary:hover { background: #075fb6 }
   .matches button:hover,.group button:hover,.suggestions button:hover,.recent button:hover { background: #8881 }
@@ -492,12 +506,13 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
 }
 @media (max-width: 960px) {
   .wrap,.rail,.hero .wrap { width: calc(100% - 64px) }
+  .hero-qr { font-size: 13px }
   .controls { gap: 12px }
   .pair { gap: 14px }
   .parallel article,.parallel article + article { padding-left: 8% }
   .pair article { padding-inline: 20px }
-  .privacy .wrap { grid-template-columns: 53% 43%; gap: 4% }
-  .privacy .wrap > div > p { white-space: normal }
+  .privacy .wrap { grid-template-columns: 52% 44%; gap: 4% }
+  .pair p,.privacy p { font-size: 16px }
 }
 @media (max-width: 760px) {
   :root { --bar: 54px }
@@ -506,15 +521,16 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
   .rail { gap: 16px }
   .brand { font-size: 21px }
   .brand img { width: 30px; height: 30px }
-  .wrap { padding-block: 78px; min-height: auto }
+  .wrap { padding-block: 88px; min-height: auto }
   .hero .wrap,.depth .wrap,.privacy .wrap { display: flex; align-items: center; text-align: center; gap: 0 }
-  .hero .wrap { padding-block: 26px 22px }
-  .intro { margin: 0 0 24px }
+  .hero .wrap { padding-block: 42px 44px }
+  .intro { margin: 0 0 36px }
   /* Center the ink, allowing for the full-width punctuation at both line ends. */
   h1:lang(zh-CN) { position: relative; left: .25em; margin-left: 0; letter-spacing: -.015em }
-  .intro p,.wrap > p,.privacy .wrap > div > p { margin: 14px auto 0; font-size: 16px; line-height: 1.55; max-width: 23em }
-  .intro p:lang(en) { font-size: 14px; text-wrap: balance; max-width: 24em }
-  .actions { margin-top: 17px; gap: 23px; justify-content: center; font-size: 15px }
+  .intro p,.wrap > p,.depth p,.privacy .wrap > div > p { margin-top: 20px; font-size: 16px; line-height: 1.55; max-width: 26em }
+  .intro p,.privacy .wrap > div > p { margin-inline: auto }
+  .actions { margin-top: 24px; gap: 23px; justify-content: center; font-size: 15px }
+  .hero-qr { display: none }
   .primary:not(.compact) { padding: 10px 19px; min-height: 44px }
   .device { width: clamp(280px,82vw,344px) }
   .controls { gap: 15px }
@@ -523,14 +539,15 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
   .field { min-height: 44px }
   .field button { width: 14cqw }
   .field input { font-size: max(13px,4.6cqw) }
-  .stage { gap: 17px; padding-inline: 3px }
-  h2,.privacy h2,.depth h2,.stream h2 { font-size: clamp(30px,8.4vw,46px) }
+  .stage { gap: 12px; padding-inline: 3px }
+  h2,.privacy h2 { font-size: clamp(34px,10.2vw,52px) }
+  h2:lang(en),.depth h2:lang(en) { font-size: clamp(32px,9.2vw,46px) }
+  .privacy h2:lang(en) { font-size: min(10cqw,46px) }
   .depth .wrap { min-height: auto; max-width: 480px; text-align: left }
-  .depth p,.pair p { font-size: 15px }
-  .usage { width: 100%; margin-top: 44px; font-size: clamp(31px,8.7vw,42px) }
+  .usage { width: 100%; margin-top: 52px; font-size: clamp(31px,8.7vw,42px) }
+  .usage p,.pair p { font-size: 15px; margin-top: 12px }
   .stream .wrap { min-height: calc(100svh - var(--bar)) }
-  .stream h2:lang(en) { font-size: clamp(28px,7.6vw,42px); white-space: normal }
-  .parallel,.pair { grid-template-columns: 1fr; width: min(100%,450px); margin: 36px auto 0 }
+  .parallel,.pair { grid-template-columns: 1fr; width: min(100%,450px); margin: 46px auto 0 }
   .parallel { width: min(92%,360px) }
   .parallel article,.parallel article + article { padding: 22px 0; border: none }
   .parallel article + article { border-top: 1px solid var(--line) }
@@ -538,19 +555,15 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
   .parallel small { margin: 4px 0 12px; font-size: 16px }
   .parallel article div { font-size: 19px }
   .parallel p { margin-top: 4px; font-size: 16px }
-  .pair article { padding: 32px 20px; border-radius: 24px }
-  .pair h3 { min-height: 0; font-size: 21px }
-  .features .wrap { padding-block: 52px }
-  .features h2:lang(en) { font-size: min(7.8vw,36px) }
-  .privacy .wrap > div > p:lang(zh-CN) { white-space: pre-line }
-  .preview,.deck .flash { margin-top: 24px; height: 198px }
+  .pair { gap: 22px }
+  .pair article { padding: 38px 20px; border-radius: 24px }
+  .pair h3 { font-size: 24px }
+  .preview,.deck .flash { margin-top: 16px; height: 198px }
   .matches { height: 128px; margin-top: 12px; border-radius: 19px }
   .typed { height: 58px; font-size: 19px }
   .matches button { font-size: 16px; padding-inline: 15px }
   .matches span { font-size: 13px; text-align: right }
-  .privacy .wrap { min-height: 640px; justify-content: flex-start; padding-block: 80px }
-  .privacy h2 { max-width: none }
-  .privacy h2:lang(zh-CN) { font-size: min(8.3vw,42px) }
+  .privacy .wrap { min-height: 640px; justify-content: flex-start; padding-block: 88px }
   .details { width: min(100%,440px); margin-top: 48px; text-align: left }
   .details .disclosure { font-size: 21px; padding-block: 22px }
   .download h2 { font-size: clamp(36px,10.5vw,48px) }
@@ -558,8 +571,12 @@ dialog button { position: absolute; right: 6px; top: 6px; width: 44px; height: 4
   footer .rail { flex-wrap: wrap; justify-content: space-between; font-size: 12px; gap: 0 12px; padding-block: 14px }
   footer .rail > :first-child { width: 100%; justify-content: flex-start }
 }
+@media (max-width: 580px) {
+  /* Keep “you’re ready” together on the third line. */
+  .features h2:lang(en) { max-width: 8em }
+}
 @media (max-width: 375px) {
-  .intro p { font-size: 15px }
+  .intro p,.wrap > p,.depth p,.privacy .wrap > div > p,.details p { font-size: 15px }
   .samples button { padding-inline: 12px }
   .controls { gap: 10px; font-size: 12px }
   .controls:lang(en) { gap: 7px }

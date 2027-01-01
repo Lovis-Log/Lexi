@@ -69,8 +69,8 @@ internal fun AboutLexi() {
     Note(
         tr("数据与隐私", "Data & privacy"),
         tr(
-            "词库、历史与复习进度全部保存在本机，API Key 由 Android Keystore 加密保护，请求直连你配置的 DeepSeek、OpenAI、Google Gemini 或兼容接口。可在设置中导出 JSON 备份，或实时预览并导出 A4 PDF。",
-            "Library, history, and review progress stay on your device. Your API key is protected by Android Keystore and requests go directly to your configured DeepSeek, OpenAI, Google Gemini, or compatible endpoint. Export JSON backups or preview and export A4 PDFs anytime.",
+            "词库、历史与复习进度全部保存在本机，API Key 由 Android Keystore 加密保护，请求直连你配置的 DeepSeek、OpenAI、Google Gemini 或兼容接口。可在设置中导出 JSON 备份，或实时预览（支持多色主题切换与双指缩放）并导出 A4 PDF。",
+            "Library, history, and review progress stay on your device. Your API key is protected by Android Keystore and requests go directly to your configured DeepSeek, OpenAI, Google Gemini, or compatible endpoint. Export JSON backups or preview (with color themes and pinch-to-zoom) and export A4 PDFs anytime.",
         ),
     )
 }

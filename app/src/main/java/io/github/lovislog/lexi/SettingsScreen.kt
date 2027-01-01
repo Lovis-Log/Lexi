@@ -174,9 +174,11 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                             if (form.feedback != null) model.clearProviderFeedback()
                         },
                     )
-                } ?: OutlinedButton(
-                    onClick = { model.loadProvider() }, enabled = !working,
-                ) { Text(tr("读取配置", "Load configuration")) }
+                } ?: GlassSecondaryPillButton(
+                    label = tr("读取配置", "Load configuration"),
+                    enabled = !working,
+                    onClick = { model.loadProvider() },
+                )
             }
             SettingsDivider()
             SettingsRow(
@@ -223,10 +225,18 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
                 onExpandedChange = { setExpanded(SettingSection.BACKUP, it) },
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(enabled = !working, onClick = { saveFile.launch("Lexi-backup.json") },
-                        shape = CircleShape, modifier = Modifier.weight(1f)) { Text(tr("导出 JSON", "Export JSON")) }
-                    OutlinedButton(enabled = !working && cards.isNotEmpty(), onClick = { choosePdf = true },
-                        shape = CircleShape, modifier = Modifier.weight(1f)) { Text(tr("导出 PDF", "Export PDF")) }
+                    GlassSecondaryPillButton(
+                        label = tr("导出 JSON", "Export JSON"),
+                        enabled = !working,
+                        onClick = { saveFile.launch("Lexi-backup.json") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    GlassPrimaryPillButton(
+                        label = tr("导出 PDF", "Export PDF"),
+                        enabled = !working && cards.isNotEmpty(),
+                        onClick = { choosePdf = true },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 TextButton(enabled = !working, onClick = { openFile.launch(arrayOf("application/json", "text/plain")) }) {
                     Text(tr("导入 JSON", "Import JSON"))
@@ -306,6 +316,8 @@ internal fun SettingsPage(modifier: Modifier, model: LexiModel, openAi: Boolean)
             cardIds = ids,
             model = model,
             working = working,
+            initialColorTheme = appearance.accent.toPdfColorTheme(),
+            generatePreview = { previewIds, theme -> model.generatePdfPreview(previewIds, theme) },
             onDismiss = { previewPdfIds = null },
             onExport = { file, count ->
                 model.preparePdfExport(ids, previewFile = file, cardCount = count)
@@ -668,14 +680,14 @@ private fun ProviderForm(
         ),
     )
 
-    OutlinedButton(
+    GlassSecondaryPillButton(
+        label = tr("获取模型", "Fetch models"),
         enabled = !form.busy && canAuthenticate,
-        shape = CircleShape,
         onClick = {
             focus.clearFocus()
             app.fetchModels(baseField.text, effectiveApiKey, openPicker = true)
         },
-    ) { Text(tr("获取模型", "Fetch models")) }
+    )
 
     OutlinedCard(
         onClick = {

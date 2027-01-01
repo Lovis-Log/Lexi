@@ -44,7 +44,9 @@ internal fun InteractiveEnglishText(
         return
     }
     val colors = MaterialTheme.colorScheme
-    var layout by remember(links, fullSentence) { mutableStateOf<TextLayoutResult?>(null) }
+    // Retain last valid TextLayoutResult across streaming frame updates so dashed underlines
+    // render immediately and never disappear/delay during live text growth.
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val label = buildAnnotatedString {
         links.forEach { segment ->
             val query = segment.query
@@ -59,23 +61,28 @@ internal fun InteractiveEnglishText(
 
     Text(label, modifier.drawBehind {
         val result = layout ?: return@drawBehind
+        val layoutLength = result.layoutInput.text.length
+        if (layoutLength <= 0) return@drawBehind
         var start = 0
         links.forEach { segment ->
             val end = start + segment.text.length
-            if (segment.query != null) {
-                val color = if (segment.isPhrase) colors.primary else colors.onSurfaceVariant
-                val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
-                val firstLine = result.getLineForOffset(start)
-                val lastLine = result.getLineForOffset(end - 1)
-                for (line in firstLine..lastLine) {
-                    val first = maxOf(start, result.getLineStart(line))
-                    val last = minOf(end, result.getLineEnd(line, visibleEnd = true)) - 1
-                    if (last < first) continue
-                    val left = result.getBoundingBox(first)
-                    val right = result.getBoundingBox(last)
-                    val y = result.getLineBaseline(line) + 3.dp.toPx()
-                    drawLine(color, Offset(minOf(left.left, right.left), y),
-                        Offset(maxOf(left.right, right.right), y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+            if (segment.query != null && start < layoutLength) {
+                val safeEnd = minOf(end, layoutLength)
+                if (safeEnd > start) {
+                    val color = if (segment.isPhrase) colors.primary else colors.onSurfaceVariant
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))
+                    val firstLine = result.getLineForOffset(start)
+                    val lastLine = result.getLineForOffset(safeEnd - 1)
+                    for (line in firstLine..lastLine) {
+                        val first = maxOf(start, result.getLineStart(line))
+                        val last = minOf(safeEnd, result.getLineEnd(line, visibleEnd = true)) - 1
+                        if (last < first) continue
+                        val left = result.getBoundingBox(first)
+                        val right = result.getBoundingBox(last)
+                        val y = result.getLineBaseline(line) + 3.dp.toPx()
+                        drawLine(color, Offset(minOf(left.left, right.left), y),
+                            Offset(maxOf(left.right, right.right), y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
+                    }
                 }
             }
             start = end

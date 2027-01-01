@@ -103,9 +103,11 @@ internal fun RecentLookups(
                 }
             }
         }
-        FilledTonalButton(onClick = showHistory, shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
-            Text(tr("显示更多  →", "Show more  →"))
-        }
+        GlassSecondaryPillButton(
+            label = tr("显示更多  →", "Show more  →"),
+            onClick = showHistory,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
@@ -288,11 +290,13 @@ internal fun HistoryPage(
                     .padding(top = 12.dp, bottom = 10.dp),
             ) {
                 if (!LocalAppearance.current.reviewEnabled) {
-                    TextButton(
-                        onClick = { if (managing) onManage(false) else onBack() },
-                        contentPadding = PaddingValues(horizontal = 4.dp),
-                    ) {
-                        Text(if (managing) tr("← 退出管理", "← Cancel") else tr("← 返回", "← Back"))
+                    Box(Modifier.padding(bottom = 6.dp)) {
+                        HeaderGlassPillButton(
+                            label = if (managing) tr("‹ 退出管理", "‹ Cancel") else tr("‹ 返回", "‹ Back"),
+                            backdropLayer = listLayer,
+                            backdropOrigin = { listOrigin.value },
+                            onClick = { if (managing) onManage(false) else onBack() },
+                        )
                     }
                 }
                 AnimatedContent(
@@ -338,14 +342,17 @@ internal fun HistoryPage(
                             )
                         }
                         if (isManaging) {
-                            TextButton(
+                            HeaderGlassPillButton(
+                                label = if (allVisibleSelected) tr("取消全选", "Clear") else tr("全选", "All"),
+                                backdropLayer = listLayer,
+                                backdropOrigin = { listOrigin.value },
+                                tint = colors.onSurface,
+                                enabled = visibleIds.isNotEmpty() && !working,
                                 onClick = {
                                     val ids = if (allVisibleSelected) selected - visibleIds else selected + visibleIds
                                     selectedIds = ArrayList(ids)
                                 },
-                                enabled = visibleIds.isNotEmpty() && !working,
-                                contentPadding = PaddingValues(horizontal = 8.dp),
-                            ) { Text(if (allVisibleSelected) tr("取消全选", "Clear") else tr("全选", "All")) }
+                            )
                             HeaderGlassPillButton(
                                 label = tr("完成", "Done"),
                                 backdropLayer = listLayer,
@@ -415,41 +422,33 @@ internal fun HistoryPage(
             ) {
                 LiquidGlassBackdrop(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    cornerRadius = 24.dp,
+                    shape = CircleShape,
+                    cornerRadius = 40.dp,
                     variant = GlassVariant.CHROME,
                     useSceneBackdrop = false,
                     customBackdrop = listLayer,
                     customBackdropOrigin = { listOrigin.value },
+                    elevation = 5.dp,
                 ) {
                     val deleteEnabled = selected.isNotEmpty() && !working
                     val deleteLabel = tr("删除所选", "Delete selected")
                     Row(
                         Modifier.fillMaxWidth().padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TextButton(onClick = { confirmClear = true }, enabled = history.isNotEmpty() && !working) {
-                            Text(tr("清空全部", "Clear all"))
-                        }
-                        FilledTonalButton(
-                            onClick = { confirmDelete = true },
-                            modifier = Modifier.width(56.dp).height(42.dp)
-                                .semantics { contentDescription = deleteLabel },
+                        GlassBarActionButton(
+                            label = tr("清空全部", "Clear all"),
+                            enabled = history.isNotEmpty() && !working,
+                            tint = colors.onSurfaceVariant,
+                            onClick = { confirmClear = true },
+                        )
+                        GlassDangerIconPill(
+                            label = deleteLabel,
                             enabled = deleteEnabled,
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            TrashMark(
-                                color = if (deleteEnabled) MaterialTheme.colorScheme.onErrorContainer
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
+                            onClick = { confirmDelete = true },
+                            modifier = Modifier.semantics { contentDescription = deleteLabel },
+                        )
                     }
                 }
             }
@@ -512,6 +511,7 @@ internal fun SearchIconGlassButton(
         useSceneBackdrop = false,
         customBackdrop = backdropLayer,
         customBackdropOrigin = backdropOrigin,
+        elevation = 4.dp,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(19.dp)) { drawLookupMark(tint) }
@@ -520,7 +520,7 @@ internal fun SearchIconGlassButton(
 }
 
 /**
- * Luminous Apple Liquid Glass header pill button (Manage / Done) matching the FoldAllGlassButton height and optics.
+ * Luminous Apple Liquid Glass header pill button (Manage / Done / Back / All) matching the FoldAllGlassButton height and optics.
  */
 @Composable
 internal fun HeaderGlassPillButton(
@@ -528,14 +528,16 @@ internal fun HeaderGlassPillButton(
     onClick: () -> Unit,
     backdropLayer: GraphicsLayer? = null,
     backdropOrigin: (() -> Offset)? = null,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
     LiquidGlassBackdrop(
         modifier = Modifier.height(40.dp)
             .liquidPress(interaction, pressedScale = 0.94f)
             .clip(CircleShape)
             .clickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
@@ -548,16 +550,18 @@ internal fun HeaderGlassPillButton(
         useSceneBackdrop = false,
         customBackdrop = backdropLayer,
         customBackdropOrigin = backdropOrigin,
+        elevation = 4.dp,
     ) {
         Box(
-            Modifier.fillMaxHeight().padding(horizontal = 16.dp),
+            Modifier.fillMaxHeight().padding(horizontal = 15.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = colors.primary,
+                color = if (enabled) tint else tint.copy(alpha = 0.38f),
+                maxLines = 1,
             )
         }
     }
@@ -595,6 +599,7 @@ internal fun FoldAllGlassButton(
         useSceneBackdrop = false,
         customBackdrop = backdropLayer,
         customBackdropOrigin = backdropOrigin,
+        elevation = 4.dp,
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             FoldToggleMark(expandedToCollapse = !allCollapsed, color = tint)

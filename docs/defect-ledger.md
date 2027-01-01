@@ -14,6 +14,7 @@
 | **L-04** | 词库与历史页进入管理态时，列表底端卡片被管理栏拦腰硬裁切，与顶部渐进虚化不一致 | 底部管理栏放在 `Column` 中与 `Box(weight(1f))` 并列，压缩了 `LazyColumn` 高度并硬裁剪 | 管理底栏移入全高 `Box` 底部悬浮（`Alignment.BottomCenter`），`LazyColumn` 保持全高并复用单 pass `edgeListFadeMask` + 按 `-(position.value - listOrigin())` 平移的 `BottomEdgeFadeOverlay` | 任何悬浮底栏都必须在列表容器内部覆盖叠加；管理态真机截屏核验上下边缘对称渐隐 |
 | **L-05** | 底部导航正中放大镜图标在按压或切回查词时视觉变扁 | `LookupOrb` 中 `width`/`height` 使用不同缩放值与不同弹簧刚度，且 `orbBounce` 对 X/Y 反向施加 `+13% / -9%` 挤压 | `LookupOrb` 统一为单一等比 `pressScale` 与等比呼吸脉冲，强制每帧 `scaleX == scaleY` | 所有正圆图标按钮（尤其是含圆形几何体的放大镜）禁止非等比缩放 |
 | **L-06** | 一键折叠/展开双箭头图标看起来像 `×` 关闭按钮 | `FoldToggleMark` 上下尖角纵向贴得太近（`0.42` 与 `0.58`）且夹角接近 45° | 改用 `20.dp` 画布 + `Path` 圆角连接，压平夹角至 ~31° 并将中心间距拉开到 `0.34..0.66` | 图标变更必须看真机截屏 1:1 辨识，确认无歧义 |
+| **L-23** | 液态玻璃底栏/小按钮边缘泛白发雾、滑动液滴边缘出现明显彩虹色边、按钮样式不统一 | 旧 AGSL 写死 `8.5.dp` 厚倒角且直边法线为零、`+0.54` 强白高光配 70% 不透明填充；初版滑动液滴 `dispersion` 过大导致文字边缘出现明显彩色分离；管理底栏玻璃壳内嵌套 M3 实心胶囊 | 改为解析 SDF 连续法线 + 自适应薄倒角 + 纯净无色差折射（`dispersion = 0`）+ 双层 `activeItemsLayer` 实色显色透镜；统一全应用为轻盈液态玻璃按钮体系与单层半透微红删除胶囊 | AGSL 严禁对小尺寸按钮用固定大 bevel 或强 RGB 色散；深/浅色滑动中截屏实测确认零彩边、零雾边 |
 
 ---
 
@@ -30,6 +31,7 @@
 | **L-19** | 照片取词框选页点击返回或系统手势退回时直接闪退退出整个 App（`IllegalArgumentException: Key 0:X was used multiple times`） | `PageContent` 只存 `photo: Boolean` 而分支读取外层可变 `cropPhotoUri != null`；退回把 `cropPhotoUri` 置空瞬间，`AnimatedContent` 退场帧与进场帧同时落入 `SaveableStateProvider(shown.stateKey)` 触发重复键崩溃 | 将 `photoUri: Uri?` 与 `cameraPath: String?` 存入 `PageContent`，退场帧维持在 `PhotoLookup` 分支不再落空，且 `active = shown == content` | `AnimatedContent` 内部路由分支严禁依赖外部会提前变为空的 mutableState，必须全部消费 `shown` 快照字段；真机退回实测 + `logcat -b crash` 必检 |
 | **L-20** | 在词库详情半屏打开「添加批注」输入文字后取消或返回，底层半屏剧烈上下乱跳 | `LexiSheet` 的 `BoxWithConstraints` 挂了 `.imePadding()` 且默认窗口受 IME 缩放，键盘起落每帧改变 `maxHeight` 并反复重启欠阻尼弹簧 `settled.animateTo(target, 0.73f)` | 非输入型 `LexiSheet` 去掉 `.imePadding()` 并对窗口设 `SOFT_INPUT_ADJUST_NOTHING`；仅在 `expanded` 切换时播弹簧，容器尺寸变化只 `snapTo` | 承载叠加输入弹窗的底层 Sheet 绝不能消费 IME 高度或对 `maxHeight` 播回弹弹簧 |
 | **L-21** | 词库/历史搜索弹出键盘时键盘上方出现大块纯白留白；查词结果页顶部「返回」下方无渐进虚化直接硬裁切 | 键盘弹起时 `imePadding()` 顶在键盘上缘，但 `bottomChromeHeight` 仍按隐藏在键盘后的 `dockBottom` 抹空 ~100dp 列表；查词结果页仍用 `Column { Header; weight(1f).verticalScroll }` 硬裁切 | 键盘可见时 `bottomSolidHeight` 归 `0.dp` 仅留 `28.dp` 半透渐进模糊（可隐约见下方条目）；查词结果/设置/复习页统一改全高 `Box` + `listLayer` + 上下渐进虚化 | 所有可滚动主页面统一采用无环 `listLayer` 全高叠层与 IME 感知底边虚化，严禁 `weight(1f)` 兄弟硬裁切 |
+| **L-24** | 查词流式阶段五角星和虚线延迟出现，且英文释义上下重复、中文查词与句子生成大量未渲染废字段拖慢响应 | `StreamingLookupCard` 缺五角星且词头用纯 `Text`、`InteractiveEnglishText` 在流式每帧把 `layout` 清空为 `null`；Prompt 强制输出未展示的 `usage_note_en` / `scene_companions.phonetic,relation_zh` / `zh_term.definitions`，且把标签排在释义前 | 流式卡片与完成卡片共用 1:1 统一头部（即现可点预收藏五角星 + 同款交互虚线）、保留最近 `TextLayoutResult`、合并「常用释义/双语释义」为顶部单一 `核心释义` 并去重例句、Schema 升至 v9（100% 兼容旧 v1–v8 词卡）并前置核心释义与删废字段 | 流式与完成态头部结构必须 1:1 对齐；`LookupTest` 断言无死字段且核心字段前置 |
 
 ---
 

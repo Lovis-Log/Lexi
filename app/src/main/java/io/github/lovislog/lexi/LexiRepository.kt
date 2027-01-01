@@ -245,21 +245,32 @@ internal class LexiRepository(
         all.size
     }
 
-    suspend fun exportPdf(uri: Uri, ids: List<String>): Int = withContext(Dispatchers.IO) {
+    suspend fun exportPdf(
+        uri: Uri,
+        ids: List<String>,
+        colorTheme: PdfColorTheme = PdfColorTheme.BLUE,
+    ): Int = withContext(Dispatchers.IO) {
         val cards = loadCardsForPdf(ids)
-        resolver.openOutputStream(uri, "wt")?.use { writeVocabularyPdf(it, cards) }
+        resolver.openOutputStream(uri, "wt")?.use { writeVocabularyPdf(it, cards, colorTheme) }
             ?: throw IOException("Could not open PDF")
         cards.size
     }
 
-    suspend fun generatePdfPreviewFile(cacheDir: java.io.File, ids: List<String>): Pair<java.io.File, Int> =
+    suspend fun generatePdfPreviewFile(
+        cacheDir: java.io.File,
+        ids: List<String>,
+        colorTheme: PdfColorTheme = PdfColorTheme.BLUE,
+    ): Pair<java.io.File, Int> =
         withContext(Dispatchers.IO) {
             val cards = loadCardsForPdf(ids)
             val folder = java.io.File(cacheDir, "pdf-preview").apply { mkdirs() }
-            folder.listFiles()?.forEach { it.delete() }
+            val staleCutoff = System.currentTimeMillis() - 10 * 60_000L
+            folder.listFiles()?.forEach { existing ->
+                if (existing.lastModified() < staleCutoff) existing.delete()
+            }
             val file = java.io.File.createTempFile("lexi-preview-", ".pdf", folder)
             try {
-                file.outputStream().buffered().use { writeVocabularyPdf(it, cards) }
+                file.outputStream().buffered().use { writeVocabularyPdf(it, cards, colorTheme) }
                 file to cards.size
             } catch (e: Exception) {
                 file.delete()

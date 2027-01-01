@@ -343,6 +343,24 @@ internal fun LookupResultContent(
     onSaveNote: ((LookupResult, String) -> Unit)? = null,
     showIdleHint: Boolean = false,
 ) {
+    // Allow tapping the 5-pointed star immediately during streaming and auto-saving the instant Ready arrives.
+    var pendingFavoriteQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(state) {
+        when (state) {
+            is LookupState.Ready -> {
+                val pending = pendingFavoriteQuery
+                if (pending != null && pending.equals(state.result.input.text, ignoreCase = true)) {
+                    pendingFavoriteQuery = null
+                    if (cards.none { it.id == state.result.id }) onSave(state.result)
+                } else if (pending != null) {
+                    pendingFavoriteQuery = null
+                }
+            }
+            LookupState.Idle, is LookupState.Failed -> pendingFavoriteQuery = null
+            else -> Unit
+        }
+    }
+
     when (state) {
         LookupState.ChooseSpelling -> Unit
         LookupState.Idle -> if (showIdleHint) {
@@ -352,7 +370,30 @@ internal fun LookupResultContent(
             )
         }
         LookupState.Loading -> LiquidShimmerLoadingCard(onCancel = onCancel)
-        is LookupState.Streaming -> StreamingLookupCard(state.preview, onLinkedLookup, onCancel)
+        is LookupState.Streaming -> {
+            val previewQuery = state.preview.query
+            val existingCard = cards.firstOrNull { it.result.input.text.equals(previewQuery, ignoreCase = true) }
+            val savedDuringStream = existingCard != null ||
+                (pendingFavoriteQuery != null && pendingFavoriteQuery.equals(previewQuery, ignoreCase = true))
+            StreamingLookupCard(
+                preview = state.preview,
+                onLookup = onLinkedLookup,
+                onCancel = onCancel,
+                saved = savedDuringStream,
+                working = working,
+                onToggleSave = {
+                    if (existingCard != null) {
+                        onRemove(existingCard.result)
+                    } else {
+                        pendingFavoriteQuery = if (pendingFavoriteQuery.equals(previewQuery, ignoreCase = true)) {
+                            null
+                        } else {
+                            previewQuery
+                        }
+                    }
+                },
+            )
+        }
         is LookupState.Failed -> FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(state.message.display(), color = MaterialTheme.colorScheme.error)
@@ -586,25 +627,34 @@ internal fun LookupExplanation(
     val chineseTerm = result.langGroup == LibraryLanguage.ZH && result.subType != LibrarySubType.ZH_SENTENCE
     val colors = MaterialTheme.colorScheme
     val glass = LocalLexiGlass.current
+    val english = LocalAppearance.current.english
     FrostedCard(Modifier.fillMaxWidth(), radius = 24) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             answer.contextAdaptationNote?.let { note ->
                 ResultCaption(tr("语境适配", "Context adaptation"), note,
                     Modifier.fillMaxWidth().background(colors.primaryContainer.copy(alpha = 0.72f), RoundedCornerShape(14.dp)).padding(11.dp))
             }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val labels = translation?.sceneTags ?: word?.posTags?.takeUnless { answer.kind == ContentKind.SENTENCE }
-                    ?: listOf(answer.partOfSpeech.ifBlank { answer.senses.firstOrNull()?.pos.orEmpty() }
-                        .ifBlank { answer.kind.display() })
-                labels.forEach { ResultPill(it, colors.primaryContainer, colors.onPrimaryContainer) }
-                val frequency = word?.frequencyLevel ?: answer.frequency.ifBlank { answer.tag }
-                if (frequency.isNotBlank()) {
-                    val frequent = frequency.lowercase() in setOf("common", "very common", "high frequency", "常用", "高频")
-                    if (frequent) ResultPill(frequency, glass.positiveBg, glass.positiveInk)
-                    else ResultPill(frequency, glass.warningBg, glass.warningInk)
+            val topLabels = when {
+                chineseTerm -> listOf(result.subType.label(english))
+                translation != null -> translation.sceneTags
+                word != null && answer.kind != ContentKind.SENTENCE -> word.posTags.ifEmpty {
+                    listOf(answer.senses.firstOrNull()?.pos.orEmpty().ifBlank { answer.kind.display() })
                 }
-                val cefr = word?.cefrLevel ?: answer.cefr
-                if (cefr.isNotBlank()) ResultPill(cefr)
+                else -> listOf(answer.partOfSpeech.ifBlank { answer.senses.firstOrNull()?.pos.orEmpty() }
+                    .ifBlank { answer.kind.display() })
+            }.filter(String::isNotBlank).distinct()
+            val frequency = if (chineseTerm) "" else (word?.frequencyLevel ?: answer.frequency.ifBlank { answer.tag })
+            val cefr = if (chineseTerm) "" else (word?.cefrLevel ?: answer.cefr)
+            if (topLabels.isNotEmpty() || frequency.isNotBlank() || cefr.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    topLabels.forEach { ResultPill(it, colors.primaryContainer, colors.onPrimaryContainer) }
+                    if (frequency.isNotBlank()) {
+                        val frequent = frequency.lowercase() in setOf("common", "very common", "high frequency", "常用", "高频")
+                        if (frequent) ResultPill(frequency, glass.positiveBg, glass.positiveInk)
+                        else ResultPill(frequency, glass.warningBg, glass.warningInk)
+                    }
+                    if (cefr.isNotBlank()) ResultPill(cefr)
+                }
             }
             if (translation != null) {
                 ResultCaption(tr("中文原句", "Chinese source"), translation.sourceZh)
@@ -660,11 +710,38 @@ internal fun LookupExplanation(
                 }
                 chineseTerm -> ChineseEquivalentCards(result.englishEquivalents, onLookup)
                 else -> {
+                    // Unified Apple Dictionary flow: Phonetics -> Core Bilingual Senses (zero duplication!)
                     ResultPhonetics(answer)
-                    QuickDefinitions(answer)
+                    val unifiedSenses = answer.senses.ifEmpty {
+                        listOf(Sense(answer.partOfSpeech, answer.usageEn, answer.meaningZh))
+                    }
+                    UnifiedSensesBlock(unifiedSenses, onLookup)
                 }
             }
-            val grammar = word?.grammarSkeleton?.joinToString("\n") ?: answer.grammar
+
+            // Understanding callouts cleanly positioned AFTER core definitions so meanings always lead.
+            val imagery = if (chineseTerm) "" else (
+                word?.let {
+                    listOf(it.coreImage.zh, it.coreImage.en)
+                        .map(String::trim)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .joinToString("\n")
+                } ?: answer.imagery
+            )
+            if (imagery.isNotBlank()) {
+                ResultCaption(
+                    tr("核心意象", "Core image"), imagery,
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.48f), glass.insetFill)),
+                        )
+                        .border(0.8.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+            val grammar = if (chineseTerm) "" else (word?.grammarSkeleton?.joinToString("\n") ?: answer.grammar)
             if (grammar.isNotBlank()) {
                 ResultCaption(
                     tr("语法骨架", "Grammar patterns"),
@@ -672,61 +749,26 @@ internal fun LookupExplanation(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(glass.insetFill)
-                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .border(0.8.dp, glass.insetBorder, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
-            }
-            val imagery = word?.let {
-                listOf(it.coreImage.zh, it.coreImage.en).filter(String::isNotBlank).joinToString("\n")
-            } ?: answer.imagery
-            if (imagery.isNotBlank()) {
-                ResultCaption(
-                    tr("核心意象", "Core image"), imagery,
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.52f), glass.insetFill)),
-                        )
-                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-            val contextualCandidates = chineseTerm && answer.analysisVersion >= LookupSchemaVersion &&
-                word?.englishEquivalents.orEmpty().any { it.usageLabelZh.isNotBlank() || it.nuanceZh.isNotBlank() }
-            if (translation == null && englishSentence == null && !contextualCandidates) Column(
-                Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                ResultSectionLabel(tr("双语释义 · ENGLISH & 中文", "BILINGUAL DEFINITIONS · ENGLISH & 中文"))
-                if (answer.senses.isEmpty()) {
-                    Text(answer.usageEn, style = MaterialTheme.typography.bodyMedium)
-                    Text(answer.meaningZh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                } else {
-                    answer.senses.forEachIndexed { index, sense ->
-                        if (index != 0) HorizontalDivider(color = glass.divider)
-                        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${index + 1}.", style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold, color = colors.primary)
-                                if (sense.pos.isNotBlank()) ResultPill(sense.pos)
-                            }
-                            Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            Text(sense.zh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                            sense.example?.let { ResultExample(it.en, it.zh, it.clickableSegments, onLookup) }
-                        }
-                    }
-                }
             }
 
             word?.culturalNoteZh?.let { ResultCaption(tr("文化背景", "Cultural background"), it) }
 
-            if (answer.examples.isNotEmpty()) {
-                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Deduplicate context examples against inline sense examples so v8 and v9 cards never repeat a sentence.
+            val senseExampleKeys = answer.senses.mapNotNull { it.example?.en?.trim()?.lowercase() }.toSet()
+            val extraExamples = if (chineseTerm) emptyList() else answer.examples.filter {
+                it.en.isNotBlank() && it.en.trim().lowercase() !in senseExampleKeys
+            }
+            if (extraExamples.isNotEmpty()) {
+                Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ResultSectionLabel(tr("场景例句", "Example scenes"))
-                    answer.examples.forEach { example ->
+                    extraExamples.forEach { example ->
                         Surface(
                             color = glass.insetFill,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, glass.insetBorder),
+                            border = BorderStroke(0.8.dp, glass.insetBorder),
                         ) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 if (example.scene.isNotBlank()) ResultSectionLabel(example.scene)
@@ -737,22 +779,7 @@ internal fun LookupExplanation(
                 }
             }
             if (answer.sceneCompanions.isNotEmpty()) {
-                ResultSectionLabel(tr("同境表达", "Related expressions"))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    answer.sceneCompanions.forEach { companion ->
-                        Surface(
-                            color = glass.insetFill,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, glass.insetBorder),
-                        ) {
-                            Row(Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                LinkedExpression(companion.en, onLookup, MaterialTheme.typography.labelLarge)
-                                Text(companion.zh, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
+                SceneCompanionsBlock(answer.sceneCompanions, onLookup)
             }
         }
     }
@@ -809,8 +836,9 @@ internal fun LookupExplanation(
 
 /**
  * Unified zero-flash progressive streaming renderer.
- * Mirrors the exact visual hierarchy of [LookupExplanation] per queryType (`zh_term`, `zh_sentence`,
- * `en_sentence`, `word`/`phrase`), staying on shimmer until core structured fields arrive.
+ * Mirrors the exact 1:1 visual hierarchy of [LookupExplanation] per queryType (`zh_term`,
+ * `zh_sentence`, `en_sentence`, `word`/`phrase`), including the immediate 5-pointed favorite star
+ * and immediate interactive dashed underlines — zero late pop-in when switching to Ready.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -818,6 +846,9 @@ private fun StreamingLookupCard(
     preview: StreamingPreview,
     onLookup: (LookupInput) -> Unit,
     onCancel: (() -> Unit)?,
+    saved: Boolean = false,
+    working: Boolean = false,
+    onToggleSave: (() -> Unit)? = null,
 ) = LookupReading {
     if (!preview.hasCoreContent) {
         LiquidShimmerLoadingCard(
@@ -845,10 +876,20 @@ private fun StreamingLookupCard(
                         .padding(11.dp),
                 )
             }
-            if (preview.posTags.isNotEmpty() || preview.frequency.isNotBlank() || preview.cefr.isNotBlank()) {
+            val topPills = when {
+                isChineseTerm -> listOf(
+                    when (preview.chineseSubType) {
+                        "zh_idiom" -> tr("成语", "Idiom")
+                        "zh_vocab" -> tr("中文词汇", "Chinese term")
+                        else -> ""
+                    },
+                ).filter(String::isNotBlank)
+                else -> preview.posTags
+            }
+            if (topPills.isNotEmpty() || (!isChineseTerm && (preview.frequency.isNotBlank() || preview.cefr.isNotBlank()))) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    preview.posTags.forEach { ResultPill(it, colors.primaryContainer, colors.onPrimaryContainer) }
-                    if (preview.frequency.isNotBlank()) {
+                    topPills.forEach { ResultPill(it, colors.primaryContainer, colors.onPrimaryContainer) }
+                    if (!isChineseTerm && preview.frequency.isNotBlank()) {
                         val frequent = preview.frequency.lowercase() in setOf("common", "very common", "high frequency", "常用", "高频")
                         ResultPill(
                             preview.frequency,
@@ -856,7 +897,7 @@ private fun StreamingLookupCard(
                             if (frequent) glass.positiveInk else glass.warningInk,
                         )
                     }
-                    if (preview.cefr.isNotBlank()) ResultPill(preview.cefr)
+                    if (!isChineseTerm && preview.cefr.isNotBlank()) ResultPill(preview.cefr)
                 }
             }
 
@@ -871,15 +912,40 @@ private fun StreamingLookupCard(
                 else -> preview.headword.ifBlank { preview.query }
             }
             if (displayHead.isNotBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(displayHead, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (!isChineseTerm && !isTranslation && !isEnglishSentence) {
-                        if (preview.syllables.isNotBlank()) {
-                            Text(preview.syllables, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val headStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                        when {
+                            isChineseTerm -> Text(displayHead, style = headStyle)
+                            isEnglishSentence || isTranslation -> InteractiveEnglishText(
+                                emptyList(),
+                                displayHead,
+                                onLookup,
+                                style = headStyle,
+                                highlightDifficult = true,
+                            )
+                            else -> LinkedExpression(
+                                displayHead,
+                                onLookup,
+                                headStyle,
+                                query = preview.lemma.ifBlank { displayHead },
+                            )
                         }
-                        if (preview.lemma.isNotBlank() && !preview.lemma.equals(displayHead, ignoreCase = true)) {
-                            ResultCaption(tr("原型", "Base form"), preview.lemma)
+                        if (!isChineseTerm && !isTranslation && !isEnglishSentence) {
+                            if (preview.syllables.isNotBlank()) {
+                                Text(preview.syllables, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                            }
+                            if (preview.lemma.isNotBlank() && !preview.lemma.equals(displayHead, ignoreCase = true)) {
+                                ResultCaption(tr("原型", "Base form"), preview.lemma)
+                            }
                         }
+                    }
+                    if (onToggleSave != null) {
+                        StarFavoriteButton(saved = saved, enabled = !working, onClick = onToggleSave)
                     }
                 }
             }
@@ -914,33 +980,17 @@ private fun StreamingLookupCard(
                             if (preview.ipaUk.isNotBlank()) PhoneticLabel(tr("英式 UK", "UK"), preview.ipaUk)
                         }
                     }
-                    val quickSenses = preview.definitions.filter { it.zh.isNotBlank() }.distinctBy { it.zh }.take(3)
-                    if (quickSenses.isNotEmpty()) {
-                        MeaningSummary(tr("常用释义", "Common meanings")) {
-                            quickSenses.forEach { sense ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
-                                    if (sense.pos.isNotBlank()) ResultPill(sense.pos, colors.surface, colors.onSurfaceVariant)
-                                    SummaryMeaning(sense.zh, Modifier.weight(1f))
-                                }
-                            }
-                        }
+                    if (preview.definitions.isNotEmpty()) {
+                        UnifiedSensesBlock(preview.definitions, onLookup)
                     }
                 }
             }
 
-            if (preview.grammarSkeleton.isNotEmpty()) {
-                ResultCaption(
-                    tr("语法骨架", "Grammar patterns"),
-                    preview.grammarSkeleton.joinToString("\n"),
-                    Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(glass.insetFill)
-                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-
-            val imagery = listOf(preview.coreImageZh, preview.coreImageEn).filter(String::isNotBlank).joinToString("\n")
+            val imagery = if (isChineseTerm) "" else listOf(preview.coreImageZh, preview.coreImageEn)
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .distinct()
+                .joinToString("\n")
             if (imagery.isNotBlank()) {
                 ResultCaption(
                     tr("核心意象", "Core image"),
@@ -948,44 +998,41 @@ private fun StreamingLookupCard(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(
-                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.52f), glass.insetFill)),
+                            Brush.linearGradient(listOf(colors.primaryContainer.copy(alpha = 0.48f), glass.insetFill)),
                         )
-                        .border(1.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .border(0.8.dp, glass.insetBorder, RoundedCornerShape(14.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
 
-            if (!isChineseTerm && !isTranslation && !isEnglishSentence && preview.definitions.isNotEmpty()) {
-                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    ResultSectionLabel(tr("双语释义 · ENGLISH & 中文", "BILINGUAL DEFINITIONS · ENGLISH & 中文"))
-                    preview.definitions.forEachIndexed { index, sense ->
-                        if (index != 0) HorizontalDivider(color = glass.divider)
-                        Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("${index + 1}.", style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold, color = colors.primary)
-                                if (sense.pos.isNotBlank()) ResultPill(sense.pos)
-                            }
-                            if (sense.en.isNotBlank()) {
-                                Text(sense.en, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                            }
-                            if (sense.zh.isNotBlank()) {
-                                Text(sense.zh, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                            }
-                            sense.example?.let { ResultExample(it.en, it.zh, emptyList(), onLookup) }
-                        }
-                    }
-                }
+            if (!isChineseTerm && preview.grammarSkeleton.isNotEmpty()) {
+                ResultCaption(
+                    tr("语法骨架", "Grammar patterns"),
+                    preview.grammarSkeleton.joinToString("\n"),
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(glass.insetFill)
+                        .border(0.8.dp, glass.insetBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
             }
 
-            if (preview.examples.isNotEmpty()) {
-                Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (preview.culturalNoteZh.isNotBlank()) {
+                ResultCaption(tr("文化背景", "Cultural background"), preview.culturalNoteZh)
+            }
+
+            val senseExampleKeys = preview.definitions.mapNotNull { it.example?.en?.trim()?.lowercase() }.toSet()
+            val extraExamples = if (isChineseTerm) emptyList() else preview.examples.filter {
+                it.en.isNotBlank() && it.en.trim().lowercase() !in senseExampleKeys
+            }
+            if (extraExamples.isNotEmpty()) {
+                Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ResultSectionLabel(tr("场景例句", "Example scenes"))
-                    preview.examples.forEach { example ->
+                    extraExamples.forEach { example ->
                         Surface(
                             color = glass.insetFill,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, glass.insetBorder),
+                            border = BorderStroke(0.8.dp, glass.insetBorder),
                         ) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 if (example.scene.isNotBlank()) ResultSectionLabel(example.scene)
@@ -994,6 +1041,10 @@ private fun StreamingLookupCard(
                         }
                     }
                 }
+            }
+
+            if (preview.sceneCompanions.isNotEmpty()) {
+                SceneCompanionsBlock(preview.sceneCompanions, onLookup)
             }
 
             Row(
@@ -1011,7 +1062,7 @@ private fun StreamingLookupCard(
                         color = colors.primary,
                     )
                     Text(
-                        tr("正在补全搭配、辨析与深度解析…", "Completing collocations & deep notes…"),
+                        tr("正在补全深度解析…", "Completing deep notes…"),
                         style = MaterialTheme.typography.labelMedium,
                         color = colors.onSurfaceVariant,
                     )
@@ -1021,6 +1072,65 @@ private fun StreamingLookupCard(
                         onClick = onCancel,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     ) { Text(tr("取消", "Cancel"), style = MaterialTheme.typography.labelMedium) }
+                }
+            }
+        }
+    }
+
+    // Stream arrived deep folding sections immediately so the card feels complete even before final SSE frame.
+    if (isEnglishSentence && preview.grammarBreakdownZh.isNotBlank()) {
+        FoldingCard(tr("句法拆解", "Sentence structure"), initiallyExpanded = true, radius = 24) {
+            Text(preview.grammarBreakdownZh, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    if (preview.collocations.isNotEmpty()) {
+        FoldingCard(tr("高频搭配", "Common collocations"), radius = 24) {
+            preview.collocations.forEach { entry ->
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    ResultTerm(entry.phrase, entry.meaningZh, onLookup)
+                    if (entry.exampleEn.isNotBlank()) {
+                        ResultExample(entry.exampleEn, entry.exampleZh, emptyList(), onLookup)
+                    }
+                }
+            }
+        }
+    }
+    if (preview.synonyms.isNotEmpty()) {
+        FoldingCard(tr("近义词辨析", "Synonym distinctions"), radius = 24) {
+            preview.synonyms.forEach { entry ->
+                ResultTerm(entry.word, entry.differenceZh, onLookup)
+                if (entry.contrastExample.isNotBlank()) ResultExample(entry.contrastExample, "", emptyList(), onLookup)
+            }
+        }
+    }
+    if (preview.etymologyRoot.isNotBlank() || preview.relatedWords.isNotEmpty()) {
+        FoldingCard(tr("词源与同根词", "Etymology and related words"), radius = 24) {
+            if (preview.etymologyRoot.isNotBlank()) Text(preview.etymologyRoot, style = MaterialTheme.typography.bodyMedium)
+            preview.relatedWords.forEach { entry ->
+                ResultTerm(entry.word, "${entry.pos}  ${entry.zh}", onLookup)
+            }
+        }
+    }
+    if (preview.chinglishWarnings.isNotEmpty()) {
+        FoldingCard(tr("中式英语避坑", "Pitfalls for Mandarin speakers"), radius = 24) {
+            preview.chinglishWarnings.forEach { entry ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(22.dp).background(glass.dangerBg, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { CrossMark(glass.dangerInk, Modifier.size(12.dp)) }
+                    LinkedExpression(entry.mistake, onLookup,
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(22.dp).background(glass.positiveBg, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { CheckMark(glass.positiveInk, Modifier.size(13.dp)) }
+                    LinkedAlternatives(entry.correction, onLookup, MaterialTheme.typography.bodyMedium)
+                }
+                if (entry.reasonZh.isNotBlank()) {
+                    Text(entry.reasonZh, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -1094,19 +1204,104 @@ private fun LiquidShimmerLoadingCard(
 }
 
 @Composable
-private fun QuickDefinitions(answer: Explanation) {
-    val senses = answer.senses.asSequence().filter { it.zh.isNotBlank() }
-        .distinctBy { it.zh }.take(3).toList()
-    if (senses.isEmpty() && answer.meaningZh.isBlank()) return
-    MeaningSummary(tr("常用释义", "Common meanings")) {
-        if (senses.isEmpty()) {
-            SummaryMeaning(answer.meaningZh)
-        } else {
-            val colors = MaterialTheme.colorScheme
-            senses.forEach { sense ->
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
-                    if (sense.pos.isNotBlank()) ResultPill(sense.pos, colors.surface, colors.onSurfaceVariant)
-                    SummaryMeaning(sense.zh, Modifier.weight(1f))
+private fun UnifiedSensesBlock(
+    senses: List<Sense>,
+    onLookup: (LookupInput) -> Unit,
+) {
+    val valid = senses.filter { it.zh.isNotBlank() || it.en.isNotBlank() }
+    if (valid.isEmpty()) return
+    val colors = MaterialTheme.colorScheme
+    val glass = LocalLexiGlass.current
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.primaryContainer.copy(alpha = if (glass.isDark) 0.18f else 0.24f))
+            .border(0.75.dp, glass.insetBorder, RoundedCornerShape(16.dp))
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Text(
+            tr("核心释义", "Definitions"),
+            color = colors.onPrimaryContainer,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        valid.forEachIndexed { index, sense ->
+            if (index != 0) HorizontalDivider(color = glass.divider)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        "${index + 1}.",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                    if (sense.pos.isNotBlank()) {
+                        ResultPill(sense.pos, colors.surface.copy(alpha = if (glass.isDark) 0.72f else 0.92f), colors.onSurfaceVariant)
+                    }
+                    val primaryText = sense.zh.trim().ifBlank { sense.en.trim() }
+                    Text(
+                        primaryText,
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.onSurface,
+                    )
+                }
+                if (sense.zh.isNotBlank() && sense.en.isNotBlank()) {
+                    Text(
+                        sense.en,
+                        Modifier.padding(start = 18.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                sense.example?.let { ex ->
+                    if (ex.en.isNotBlank()) {
+                        Row(
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(start = 18.dp, top = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier.width(2.dp).fillMaxHeight().padding(vertical = 2.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary.copy(alpha = 0.42f)),
+                            )
+                            Box(Modifier.weight(1f)) {
+                                ResultExample(ex.en, ex.zh, ex.clickableSegments, onLookup)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SceneCompanionsBlock(
+    companions: List<SceneCompanion>,
+    onLookup: (LookupInput) -> Unit,
+) {
+    val glass = LocalLexiGlass.current
+    ResultSectionLabel(tr("同境表达", "Related expressions"))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        companions.forEach { companion ->
+            Surface(
+                color = glass.insetFill,
+                shape = CircleShape,
+                border = BorderStroke(0.8.dp, glass.insetBorder),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LinkedExpression(companion.en, onLookup, MaterialTheme.typography.labelLarge)
+                    Text(companion.zh, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

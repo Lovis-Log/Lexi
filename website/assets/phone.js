@@ -295,7 +295,7 @@ const lexiPhone = (() => {
         <div class="segmented"><button data-action="light" aria-pressed="${!dark}">${t.light}</button>
           <button data-action="dark" aria-pressed="${dark}">${t.dark}</button></div>
         <button class="switch" data-action="reviewSwitch" role="switch" aria-checked="${reviewEnabled}">${t.reviewSwitch}</button>
-        <small>Lexi v0.3.1</small>
+        <small>Lexi v0.3.2</small>
       </div>`;
   }
 

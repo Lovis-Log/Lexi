@@ -4,7 +4,7 @@
   const language = document.querySelector("#language");
   const parallel = document.querySelector(".parallel");
   const flash = document.querySelector(".deck .flash");
-  const dialog = document.querySelector("dialog");
+  const dialog = document.querySelector("#download-qr");
 
   function setLanguage(lang) {
     const t = lexiCopy[lang];
@@ -78,7 +78,9 @@
   document.querySelector(".typed button").onclick = () => suggest("");
   flash.onclick = () => flash.setAttribute("aria-pressed",flash.getAttribute("aria-pressed") !== "true");
 
-  document.querySelector("#scan").onclick = () => dialog.showModal();
+  document.querySelectorAll('[aria-controls="download-qr"]').forEach(trigger => {
+    trigger.onclick = () => dialog.showModal();
+  });
   dialog.querySelector("button").onclick = () => dialog.close();
   dialog.onclick = event => {
     const rect = dialog.getBoundingClientRect();
