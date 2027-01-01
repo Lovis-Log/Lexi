@@ -87,13 +87,13 @@ h2:lang(en) { font-size: clamp(42px,4.5vw,64px) }
 h1:lang(zh-CN) { font-size: min(12.25cqw,68px); margin-left: -.04em }
 h1:lang(en) { font-size: min(10.8cqw,60px) }
 .hero-qr {
-  display: flex; gap: 16px; margin-top: 28px; text-align: left;
+  display: flex; gap: 18px; margin-top: 28px; text-align: left;
   color: var(--secondary); font-size: 14px; cursor: zoom-in;
 }
-/* Keep the 45-module SVG at two pixels per module, including its quiet zone. */
+/* Keep the 45-module SVG at three pixels per module, including its quiet zone. */
 .hero-qr img {
   flex: none; outline: 1px solid var(--line); outline-offset: -2px;
-  border-radius: 14px; background: white; box-shadow: 0 2px 8px #0000000a;
+  border-radius: 16px; background: white; box-shadow: 0 2px 8px #0000000a;
 }
 .stage { display: grid; justify-items: center; gap: 14px; scroll-margin-top: 15px }
 #demo-cue { font-size: 13px; color: var(--secondary) }
